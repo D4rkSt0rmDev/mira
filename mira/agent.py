@@ -199,7 +199,7 @@ class Mira:
         self.initiative_min = self.cfg.loop.get("initiative_minutes", 25.0)
         self.initiative_prob = self.cfg.loop.get("initiative_probability", 0.25)
         self._last_initiative_ts = 0.0
-        self.duck_to = self.cfg.get("music", {}).get("duck_volume", 25)
+        self.duck_to = self.cfg.get("music", {}).get("duck_by_percent", 20)
         # Chattiness between songs: probability of remarking on a mid-playlist
         # transition, with a cooldown (a stop always gets the shuffle offer).
         self._comment_prob = self.cfg.get("music", {}).get(

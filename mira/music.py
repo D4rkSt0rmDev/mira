@@ -301,8 +301,11 @@ class SpotifyPlayer:
         except Exception:
             return False
 
-    def duck(self, to: int = 25) -> bool:
-        """Lowers the music volume (so Mira can be heard). Returns whether it ducked."""
+    def duck(self, by: int = 20) -> bool:
+        """Lowers the music volume BY `by` percent of the current level (so
+        Mira can be heard over it). Relative on purpose: an absolute target
+        ("set to 25") dropped a quiet 40% listening level barely at all and
+        crushed a loud 90% one. Returns whether it ducked."""
         st = self.status()
         if st and st.get("is_playing"):
             # Don't clobber the saved volume if we're already ducked (e.g. two
@@ -310,8 +313,8 @@ class SpotifyPlayer:
             # is the real listening volume.
             if getattr(self, "_duck_prev", None) is None:
                 self._duck_prev = st.get("device_volume") or 100
-            self._duck_level = to
-            return self.set_volume(to)
+            self._duck_level = max(0, round(self._duck_prev * (1 - by / 100)))
+            return self.set_volume(self._duck_level)
         return False
 
     def unduck(self) -> None:

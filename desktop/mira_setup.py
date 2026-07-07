@@ -193,7 +193,7 @@ SECTIONS: list[tuple[str, list[tuple[str, str, str, dict]]]] = [
     ("Music and Spotify", [
         ("Music enabled", "music.enabled", "bool", {}),
         ("Preferred Spotify device", "music.preferred_device", "text", {}),
-        ("Ducking volume (%)", "music.duck_volume", "int", {"min": 0, "max": 100}),
+        ("Ducking: lower by (%)", "music.duck_by_percent", "int", {"min": 0, "max": 100}),
         ("Spotify client ID", "music.spotify.client_id", "text", {}),
         ("Spotify client secret", "music.spotify.client_secret", "password", {}),
         ("Spotify redirect URI", "music.spotify.redirect_uri", "text", {}),

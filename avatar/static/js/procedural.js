@@ -639,56 +639,80 @@ export class MiraAnimator {
   // crossfade, phase-locked to the song's real beats (music pump events).
   // Each move writes bones with weight w; bounce/offX accumulate into the
   // hips POSITION (relative to hipsRest — never absolute, see header gotcha).
+  // `_sw` is a "swung" wave (a second harmonic breaks the metronome feel);
+  // loose hands (hand.z) and shoulder pumps everywhere sell the looseness.
+  _sw(x) { return Math.sin(x) + 0.22 * Math.sin(2 * x + 1.3); }
   _mSway(out, bt, w) {                       // side-to-side sway, counterweight
-    out.bones.hips.z += Math.sin(bt * 0.5) * 0.06 * w;
-    out.bones.spine.z -= Math.sin(bt * 0.5) * 0.04 * w;
-    out.bones.head.z += Math.sin(bt * 0.5 + 1.2) * 0.05 * w;
-    out.bones.head.y += Math.sin(bt * 0.25) * 0.06 * w;
-    return { bounce: 0, offX: 0 };
+    const s = this._sw(bt * 0.5);
+    out.bones.hips.z += s * 0.10 * w;
+    out.bones.spine.z -= s * 0.06 * w;
+    out.bones.head.z += this._sw(bt * 0.5 + 1.2) * 0.08 * w;
+    out.bones.head.y += Math.sin(bt * 0.25) * 0.09 * w;
+    out.bones.leftShoulder.z += Math.sin(bt * 0.5 + 0.4) * 0.05 * w;
+    out.bones.rightShoulder.z -= Math.sin(bt * 0.5 + 0.9) * 0.05 * w;
+    out.bones.leftHand.z += Math.sin(bt + 0.5) * 0.14 * w;
+    out.bones.rightHand.z += Math.sin(bt + 1.6) * 0.14 * w;
+    return { bounce: Math.abs(Math.sin(bt)) * 0.35 * w, offX: 0 };
   }
   _mBob(out, bt, w) {                        // vertical bob with arm pumping
-    out.bones.head.x += Math.sin(bt * 2 + 0.6) * 0.05 * w;
-    out.bones.leftUpperArm.z += Math.sin(bt + 0.3) * 0.09 * w;
-    out.bones.rightUpperArm.z -= Math.sin(bt + 1.1) * 0.09 * w;
-    out.bones.leftLowerArm.y -= (Math.sin(bt) * 0.5 + 0.5) * 0.35 * w;
-    out.bones.rightLowerArm.y += (Math.sin(bt + 1.1) * 0.5 + 0.5) * 0.35 * w;
-    return { bounce: Math.abs(Math.sin(bt)) * w, offX: 0 };
+    out.bones.head.x += this._sw(bt * 2 + 0.6) * 0.08 * w;
+    out.bones.leftUpperArm.z += this._sw(bt + 0.3) * 0.15 * w;
+    out.bones.rightUpperArm.z -= this._sw(bt + 0.75) * 0.15 * w;
+    out.bones.leftLowerArm.y -= (Math.sin(bt) * 0.5 + 0.5) * 0.5 * w;
+    out.bones.rightLowerArm.y += (Math.sin(bt + 0.75) * 0.5 + 0.5) * 0.5 * w;
+    out.bones.leftShoulder.z -= (Math.sin(bt) * 0.5 + 0.5) * 0.07 * w;
+    out.bones.rightShoulder.z += (Math.sin(bt + 0.75) * 0.5 + 0.5) * 0.07 * w;
+    out.bones.leftHand.z += Math.sin(bt * 2) * 0.16 * w;
+    out.bones.rightHand.z -= Math.sin(bt * 2 + 0.8) * 0.16 * w;
+    return { bounce: Math.abs(Math.sin(bt)) * 1.2 * w, offX: 0 };
   }
   _mTwist(out, bt, w) {                      // torso twist, arms trailing loose
-    const s = Math.sin(bt * 0.5);
-    out.bones.spine.y += s * 0.14 * w;
-    out.bones.chest.y += Math.sin(bt * 0.5 - 0.5) * 0.09 * w;
-    out.bones.head.y -= s * 0.10 * w;        // face stays on camera
-    out.bones.leftUpperArm.y += s * 0.10 * w;
-    out.bones.rightUpperArm.y += s * 0.10 * w;
-    return { bounce: Math.abs(Math.sin(bt)) * 0.4 * w, offX: 0 };
+    const s = this._sw(bt * 0.5);
+    out.bones.hips.y += s * 0.06 * w;
+    out.bones.spine.y += s * 0.20 * w;
+    out.bones.chest.y += this._sw(bt * 0.5 - 0.5) * 0.13 * w;
+    out.bones.head.y -= s * 0.15 * w;        // face stays on camera
+    out.bones.leftUpperArm.y += this._sw(bt * 0.5 - 0.8) * 0.16 * w;
+    out.bones.rightUpperArm.y += this._sw(bt * 0.5 - 0.8) * 0.16 * w;
+    out.bones.leftHand.z += Math.sin(bt + 0.4) * 0.20 * w;
+    out.bones.rightHand.z += Math.sin(bt + 1.2) * 0.20 * w;
+    return { bounce: Math.abs(Math.sin(bt)) * 0.5 * w, offX: 0 };
   }
   _mStep(out, bt, w) {                       // side steps: weight shifts L/R
-    const s = Math.sin(bt * 0.5);
-    out.bones.hips.z += s * 0.05 * w;
-    out.bones.head.z -= s * 0.04 * w;
-    out.bones.leftUpperArm.z += Math.sin(bt + 0.6) * 0.07 * w;
-    out.bones.rightUpperArm.z -= Math.sin(bt + 0.6) * 0.07 * w;
-    return { bounce: Math.abs(Math.sin(bt)) * 0.3 * w, offX: s * 0.03 * w };
+    const s = this._sw(bt * 0.5);
+    out.bones.hips.z += s * 0.09 * w;
+    out.bones.head.z -= s * 0.06 * w;
+    out.bones.leftUpperArm.z += Math.sin(bt + 0.6) * 0.12 * w;
+    out.bones.rightUpperArm.z -= Math.sin(bt + 0.95) * 0.12 * w;
+    out.bones.leftShoulder.z += Math.sin(bt * 0.5 + 0.3) * 0.05 * w;
+    out.bones.rightShoulder.z -= Math.sin(bt * 0.5 + 0.7) * 0.05 * w;
+    out.bones.leftHand.z += Math.sin(bt + 1.1) * 0.15 * w;
+    out.bones.rightHand.z += Math.sin(bt + 2.0) * 0.15 * w;
+    return { bounce: Math.abs(Math.sin(bt)) * 0.5 * w, offX: s * 0.045 * w };
   }
-  _mRaise(out, bt, w) {                      // arms up, pushing on the beat
+  _mRaise(out, bt, w) {                      // arms up, hands waving on the beat
     const push = Math.abs(Math.sin(bt));     // hits "floor" on each beat
-    out.bones.leftUpperArm.z -= (0.75 + push * 0.18) * w;   // raise = z -> 0
-    out.bones.rightUpperArm.z += (0.75 + push * 0.18) * w;
-    out.bones.leftLowerArm.y -= 0.25 * w;
-    out.bones.rightLowerArm.y += 0.25 * w;
-    out.bones.head.x += Math.sin(bt * 2) * 0.04 * w;
-    return { bounce: push * 0.8 * w, offX: 0 };
+    out.bones.leftUpperArm.z -= (0.85 + push * 0.3) * w;    // raise = z -> 0
+    out.bones.rightUpperArm.z += (0.85 + push * 0.28) * w;
+    out.bones.leftLowerArm.y -= (0.25 + push * 0.15) * w;
+    out.bones.rightLowerArm.y += (0.25 + push * 0.15) * w;
+    out.bones.leftHand.z += Math.sin(bt + 0.2) * 0.25 * w;  // wave those hands
+    out.bones.rightHand.z -= Math.sin(bt + 0.9) * 0.25 * w;
+    out.bones.head.x += this._sw(bt * 2) * 0.06 * w;
+    out.bones.spine.z += Math.sin(bt * 0.5) * 0.04 * w;
+    return { bounce: push * 1.0 * w, offX: 0 };
   }
   _mSwing(out, bt, w) {                      // opposite arm swing + head groove
-    const s = Math.sin(bt * 0.5);
-    out.bones.leftUpperArm.y += s * 0.22 * w;
-    out.bones.rightUpperArm.y -= s * 0.22 * w;
-    out.bones.leftLowerArm.y -= (s * 0.5 + 0.5) * 0.2 * w;
-    out.bones.rightLowerArm.y += (-s * 0.5 + 0.5) * 0.2 * w;
-    out.bones.head.z += Math.sin(bt * 0.5 + 0.9) * 0.05 * w;
-    out.bones.spine.z += s * 0.03 * w;
-    return { bounce: Math.abs(Math.sin(bt)) * 0.5 * w, offX: 0 };
+    const s = this._sw(bt * 0.5);
+    out.bones.leftUpperArm.y += s * 0.35 * w;
+    out.bones.rightUpperArm.y -= s * 0.35 * w;
+    out.bones.leftLowerArm.y -= (s * 0.5 + 0.5) * 0.3 * w;
+    out.bones.rightLowerArm.y += (-s * 0.5 + 0.5) * 0.3 * w;
+    out.bones.leftHand.z += Math.sin(bt * 0.5 + 1.4) * 0.22 * w;
+    out.bones.rightHand.z -= Math.sin(bt * 0.5 + 2.1) * 0.22 * w;
+    out.bones.head.z += this._sw(bt * 0.5 + 0.9) * 0.07 * w;
+    out.bones.spine.z += s * 0.05 * w;
+    return { bounce: Math.abs(Math.sin(bt)) * 0.6 * w, offX: 0 };
   }
 
   _groove(out, dt, t) {
@@ -700,7 +724,7 @@ export class MiraAnimator {
     }
     const MOVES = [this._mSway, this._mBob, this._mTwist,
                    this._mStep, this._mRaise, this._mSwing];
-    // move planner: crossfade to a new random move every 8-14 s
+    // move planner: crossfade to a new random move every 6-11 s
     this.moveTimer -= dt;
     if (this.moveTimer <= 0) {
       if (this.moveMix > 0.5) this.moveA = this.moveB;
@@ -708,37 +732,43 @@ export class MiraAnimator {
       let nxt = Math.floor(Math.random() * MOVES.length);
       if (nxt === this.moveA) nxt = (nxt + 1) % MOVES.length;
       this.moveB = nxt;
-      this.moveTimer = 8 + Math.random() * 6;
+      this.moveTimer = 6 + Math.random() * 5;
     }
-    this.moveMix = damp(this.moveMix, 1, 0.8, dt);
+    this.moveMix = damp(this.moveMix, 1, 1.1, dt);
 
     // dance clock in BEATS: follows the estimated tempo and gets nudged onto
     // the real onsets by onBeat(); bt keeps the old radians convention.
     this.beatPhase += dt * this.bpm / 60;
     const bt = this.beatPhase * Math.PI;
-    // intensity: the song's real energy (falls back to a steady 0.7
-    // if the pump has gone quiet for a few seconds)
+    // intensity: the song's real energy (falls back to a steady 0.7 if the
+    // pump goes quiet), plus a slow organic wobble so no two bars are equal
     const energy = (this.t - this.lastRmsT < 3) ? this.musicEnergy : 0.7;
-    const amp = g * (0.5 + 0.7 * energy);
+    const wobble = 1 + wnoise(t * 0.13, this.seed + 21) * 0.18;
+    const amp = g * (0.4 + 0.9 * energy) * wobble;
 
     const wA = (1 - this.moveMix) * amp, wB = this.moveMix * amp;
     const a = MOVES[this.moveA].call(this, out, bt, wA);
     const b = MOVES[this.moveB].call(this, out, bt, wB);
 
-    // beat accent: a little pop of head/body on each detected onset
+    // beat accent: the whole body pops on each detected onset —
+    // head nod, shoulder shrug, a tiny arm lift, and extra bounce
     this.beatPulse *= Math.exp(-3.5 * dt);
     const pop = this.beatPulse;
-    out.bones.head.x += pop * 0.04 * g;
+    out.bones.head.x += pop * 0.05 * g;
+    out.bones.leftShoulder.z -= pop * 0.05 * g;
+    out.bones.rightShoulder.z += pop * 0.05 * g;
+    out.bones.leftUpperArm.z -= pop * 0.08 * g;    // lift = z -> 0
+    out.bones.rightUpperArm.z += pop * 0.08 * g;
     if (pop > 0.85 && Math.random() < 0.02) {
       this.emoPulse = { k: "happy", w: 0.45, t: 0 };
     }
     if (this.hipsRest) {
-      const bounce = (a.bounce + b.bounce + pop * 0.5) * g + out.hipsBounce;
+      const bounce = (a.bounce + b.bounce + pop * 0.8) * g + out.hipsBounce;
       this.nodes.hips.position.y = this.hipsRest.y - bounce * 0.02;
       this.nodes.hips.position.x = this.hipsRest.x + (a.offX + b.offX) * g;
     }
     out.expr.relaxed = Math.max(out.expr.relaxed, 0.3 * g);
-    out.expr.happy = Math.max(out.expr.happy, (0.1 + 0.2 * pop) * g);
+    out.expr.happy = Math.max(out.expr.happy, (0.15 + 0.25 * pop) * g);
   }
 
   // dumps the frame onto the bones and expressions

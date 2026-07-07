@@ -260,7 +260,7 @@ const FIELDS = [
   ["Wake threshold (0-1)", "perception.wake_fuzzy_threshold", "number"],
   ["Wake debug", "perception.wake_debug", "checkbox"],
   ["Music enabled", "music.enabled", "checkbox"],
-  ["Ducking volume (%)", "music.duck_volume", "number"],
+  ["Ducking: lower by (%)", "music.duck_by_percent", "number"],
   ["Self-talk probability", "loop.speak_probability", "number"],
 ];
 const getPath = (o, p) => p.split(".").reduce((a, k) => a && a[k], o);
