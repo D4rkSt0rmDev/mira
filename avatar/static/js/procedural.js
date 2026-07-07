@@ -189,10 +189,13 @@ export class MiraAnimator {
                     body: 9 + Math.random() * 8 };
     this.groove = 0;
     this.beatPhase = 0;                // beats elapsed (dance oscillator clock)
+    this.phaseErr = 0;                 // pending phase correction, applied gradually
     this.bpm = CONFIG.grooveBPM;
-    this.musicEnergy = 0.6;            // damped from musicRms events
+    this.musicEnergy = 0.6;            // smoothed intensity actually used
+    this.energyGoal = 0.6;             // raw target from musicRms events
     this.lastRmsT = -10;               // when the last musicRms arrived
     this.beatPulse = 0;                // accent that decays after each beat event
+    this.pop = 0;                      // smoothed accent (instant attack = jerk)
     this.lastBeatT = -10;
     this.moveA = 0;                    // current / next dance move indices
     this.moveB = 1;
@@ -210,17 +213,22 @@ export class MiraAnimator {
   // music pump (avatar server): real-time energy, onsets and tempo of the song
   setMusicRms(v) {
     this.lastRmsT = this.t;
-    this.musicEnergy += (clamp01(v) - this.musicEnergy) * 0.25;
+    this.energyGoal = clamp01(v);      // _groove damps toward this over time
   }
   onBeat(v) {
     this.lastBeatT = this.t;
     this.beatPulse = Math.max(this.beatPulse, 0.4 + 0.6 * clamp01(v ?? 0.5));
-    // soft phase-lock: nudge the oscillator clock toward the real beat
+    // phase-lock: STORE the correction; _groove spreads it over ~0.4 s
+    // (an instant nudge here twitched every limb on every onset)
     const frac = this.beatPhase - Math.floor(this.beatPhase);
-    this.beatPhase += (frac > 0.5 ? 1 - frac : -frac) * 0.35;
+    this.phaseErr = (frac > 0.5 ? 1 - frac : -frac) * 0.35;
   }
   setTempo(bpm) {
-    if (bpm >= 60 && bpm <= 200) this.bpm += (bpm - this.bpm) * 0.5;
+    if (!(bpm >= 60 && bpm <= 200)) return;
+    // estimates often flip between double/half tempo: fold toward current
+    if (Math.abs(bpm * 2 - this.bpm) < this.bpm * 0.12) bpm *= 2;
+    else if (Math.abs(bpm / 2 - this.bpm) < this.bpm * 0.12) bpm /= 2;
+    this.bpm += (bpm - this.bpm) * 0.2;
   }
   setEmotion(valence, arousal) {
     const v = Math.max(-1, Math.min(1, valence ?? 0));
@@ -724,36 +732,49 @@ export class MiraAnimator {
     }
     const MOVES = [this._mSway, this._mBob, this._mTwist,
                    this._mStep, this._mRaise, this._mSwing];
-    // move planner: crossfade to a new random move every 6-11 s
+    // move planner: crossfade to a new random move every 6-11 s.
+    // Only switch once the previous crossfade has fully landed (switching
+    // mid-fade dropped the old move's residual weight in one frame).
     this.moveTimer -= dt;
     if (this.moveTimer <= 0) {
-      if (this.moveMix > 0.5) this.moveA = this.moveB;
-      this.moveMix = 0;
-      let nxt = Math.floor(Math.random() * MOVES.length);
-      if (nxt === this.moveA) nxt = (nxt + 1) % MOVES.length;
-      this.moveB = nxt;
-      this.moveTimer = 6 + Math.random() * 5;
+      if (this.moveMix < 0.97) {
+        this.moveTimer = 0.5;
+      } else {
+        this.moveA = this.moveB;
+        this.moveMix = 0;
+        let nxt = Math.floor(Math.random() * MOVES.length);
+        if (nxt === this.moveA) nxt = (nxt + 1) % MOVES.length;
+        this.moveB = nxt;
+        this.moveTimer = 6 + Math.random() * 5;
+      }
     }
     this.moveMix = damp(this.moveMix, 1, 1.1, dt);
 
-    // dance clock in BEATS: follows the estimated tempo and gets nudged onto
-    // the real onsets by onBeat(); bt keeps the old radians convention.
-    this.beatPhase += dt * this.bpm / 60;
+    // dance clock in BEATS: follows the estimated tempo; the phase correction
+    // from real onsets is spread over ~0.4 s (no jumps in the oscillators).
+    const shift = this.phaseErr * Math.min(1, 2.5 * dt);
+    this.beatPhase += dt * this.bpm / 60 + shift;
+    this.phaseErr -= shift;
     const bt = this.beatPhase * Math.PI;
-    // intensity: the song's real energy (falls back to a steady 0.7 if the
-    // pump goes quiet), plus a slow organic wobble so no two bars are equal
-    const energy = (this.t - this.lastRmsT < 3) ? this.musicEnergy : 0.7;
+    // intensity: damped toward the song's energy envelope (raw musicRms at
+    // 5 Hz flickered the amplitude of every limb), plus a slow organic
+    // wobble so no two bars are equal
+    const eGoal = (this.t - this.lastRmsT < 3) ? this.energyGoal : 0.7;
+    this.musicEnergy = damp(this.musicEnergy, eGoal, 2.2, dt);
     const wobble = 1 + wnoise(t * 0.13, this.seed + 21) * 0.18;
-    const amp = g * (0.4 + 0.9 * energy) * wobble;
+    const amp = g * (0.4 + 0.9 * this.musicEnergy) * wobble;
 
     const wA = (1 - this.moveMix) * amp, wB = this.moveMix * amp;
     const a = MOVES[this.moveA].call(this, out, bt, wA);
     const b = MOVES[this.moveB].call(this, out, bt, wB);
 
-    // beat accent: the whole body pops on each detected onset —
-    // head nod, shoulder shrug, a tiny arm lift, and extra bounce
+    // beat accent: the whole body pops on each detected onset — head nod,
+    // shoulder shrug, a tiny arm lift, and extra bounce. beatPulse has an
+    // instant attack (that IS the accent) but the pose uses `pop`, which
+    // rises in ~70 ms: snappy to the eye, no single-frame step.
     this.beatPulse *= Math.exp(-3.5 * dt);
-    const pop = this.beatPulse;
+    this.pop = damp(this.pop, this.beatPulse, 14, dt);
+    const pop = this.pop;
     out.bones.head.x += pop * 0.05 * g;
     out.bones.leftShoulder.z -= pop * 0.05 * g;
     out.bones.rightShoulder.z += pop * 0.05 * g;

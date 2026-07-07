@@ -138,6 +138,7 @@ def music_pump() -> None:
             return
         print(f"[AVATAR] music pump on {monitor}", flush=True)
         env = peak = 0.02             # smoothed envelope / adaptive peak
+        env2 = 0.0                    # published intensity (fast attack, slow release)
         prev = 0.0                    # previous chunk's RMS (attack detection)
         last_beat = 0.0
         onsets: list[float] = []
@@ -156,9 +157,13 @@ def music_pump() -> None:
                 # consecutive chunks can arrive with ~0 s between them and a
                 # wall-clock cooldown swallows every beat in the burst.
                 at = n * 0.05
+                # Published intensity is an ENVELOPE (fast attack, slow
+                # release): the raw 50 ms RMS swings 0..1 between chunks and
+                # made the dance amplitude flicker.
+                env2 += (rms - env2) * (0.5 if rms > env2 else 0.06)
                 if n % 4 == 0:        # ~5 Hz is plenty for an intensity envelope
                     BUS.publish({"t": "musicRms",
-                                 "v": round(min(1.0, rms / peak), 3)})
+                                 "v": round(min(1.0, env2 / peak), 3)})
                 # Onset = sharp RISE: clearly louder than the previous chunk
                 # and above the slow envelope (comparing only against the
                 # envelope missed most kicks: it stays high between beats).

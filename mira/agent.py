@@ -1128,6 +1128,7 @@ class Mira:
         print("[MUSIC] playback monitor active", flush=True)
         last = None
         commented: set = set()
+        _song_sent_ts = 0.0
         while self.running:
             # Adaptive polling: tight while a track plays (to catch its end and
             # keep the avatar dancing in sync), relaxed when nothing sounds —
@@ -1157,9 +1158,14 @@ class Mira:
                     # and only sometimes (commenting EVERY song got old fast).
                     await asyncio.to_thread(self._comment_on_song, ended, False)
             # The avatar dances while something is playing and stops when paused/ended.
+            # The song is re-sent every ~30 s as a keepalive: if the avatar
+            # server restarts mid-track it loses its snapshot and would
+            # otherwise stay still until the next track change.
             if st and st.get("is_playing"):
-                if not last or last.get("id") != st.get("id"):
+                if (not last or last.get("id") != st.get("id")
+                        or time.time() - _song_sent_ts > 30):
                     _avatar.song(f"{st.get('name', '')} · {st.get('artist', '')}")
+                    _song_sent_ts = time.time()
             elif last:
                 _avatar.song("")
             last = st if (st and st.get("is_playing")) else None
