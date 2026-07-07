@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Servidor del avatar VRM de Mira — stdlib puro (como el panel).
+"""Mira's VRM avatar server — pure stdlib (like the panel).
 
-  - HTTP  :8890  → sirve el renderer web (static/) y un stream SSE en /events.
-  - UDP   :8890  → recibe eventos JSON de Mira (mira/avatar_client.py),
-                   fire-and-forget, un datagrama = un evento.
+  - HTTP  :8890  → serves the web renderer (static/) and an SSE stream at /events.
+  - UDP   :8890  → receives JSON events from Mira (mira/avatar_client.py),
+                   fire-and-forget, one datagram = one event.
 
-Eventos (dicts JSON): {"t": tipo, ...}
+Events (JSON dicts): {"t": type, ...}
   status   {"t":"status","v":"idle|listening|thinking|speaking|music|warmup"}
-  mouth    {"t":"mouth","v":0..1}          (≈50 Hz mientras habla; no se guarda)
+  mouth    {"t":"mouth","v":0..1}          (≈50 Hz while speaking; not persisted)
   speak    {"t":"speak","v":"start|end","text":...}
   emotion  {"t":"emotion","valence":-1..1,"arousal":0..1}
   gesture  {"t":"gesture","v":"wave|nod|shake"}
   heard    {"t":"heard","text":...} · said {"t":"said","text":...}
-  song     {"t":"song","name":...}  ("" = sin música)
+  song     {"t":"song","name":...}  ("" = no music)
 
-El estado no-efímero se guarda y se manda como snapshot al conectarse un
-cliente SSE, para que el avatar aparezca ya en el estado correcto.
+Non-ephemeral state is stored and sent as a snapshot when an SSE client
+connects, so the avatar already shows up in the right state.
 """
 from __future__ import annotations
 
@@ -43,18 +43,18 @@ MIME = {
     ".ico": "image/x-icon",
 }
 
-# Tipos efímeros: se retransmiten pero no forman parte del snapshot.
-# ("freeze" es el modo afinado del renderer: congelar pose para capturas)
+# Ephemeral types: relayed but not part of the snapshot.
+# ("freeze" is the renderer's tuning mode: freeze the pose for captures)
 EPHEMERAL = {"mouth", "gesture", "speak", "freeze"}
 
 
 class Bus:
-    """Estado actual + broadcast a los clientes SSE conectados."""
+    """Current state + broadcast to connected SSE clients."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._clients: list[queue.Queue] = []
-        self.state: dict[str, dict] = {}          # tipo -> último evento
+        self.state: dict[str, dict] = {}          # type -> last event
 
     def subscribe(self) -> queue.Queue:
         q: queue.Queue = queue.Queue(maxsize=512)
@@ -82,7 +82,7 @@ class Bus:
             try:
                 q.put_nowait(ev)
             except queue.Full:
-                pass                              # cliente lento: pierde frames
+                pass                              # slow client: drops frames
 
 
 BUS = Bus()
@@ -91,19 +91,19 @@ BUS = Bus()
 def udp_listener() -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind((HOST, PORT))
-    print(f"[AVATAR] UDP escuchando en :{PORT}", flush=True)
+    print(f"[AVATAR] UDP listening on :{PORT}", flush=True)
     while True:
         try:
             data, _ = sock.recvfrom(8192)
             BUS.publish(json.loads(data.decode("utf-8", "ignore")))
         except Exception:
-            pass                                  # datagrama malformado: ignorar
+            pass                                  # malformed datagram: ignore
 
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, fmt, *args):            # silencio (systemd journal)
+    def log_message(self, fmt, *args):            # silence (systemd journal)
         pass
 
     def do_GET(self):
@@ -123,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, mime, data)
 
     def do_POST(self):
-        # Inyector para pruebas: curl -d '{"t":"gesture","v":"wave"}' :8890/emit
+        # Test injector: curl -d '{"t":"gesture","v":"wave"}' :8890/emit
         if self.path != "/emit":
             return self._send(404, "text/plain", b"404")
         try:
@@ -170,8 +170,8 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     threading.Thread(target=udp_listener, daemon=True).start()
     httpd = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"[AVATAR] http://0.0.0.0:{PORT} (renderer) — modelo: "
-          f"{'OK' if (ROOT / 'model/mira.vrm').exists() else 'FALTA static/model/mira.vrm'}",
+    print(f"[AVATAR] http://0.0.0.0:{PORT} (renderer) — model: "
+          f"{'OK' if (ROOT / 'model/mira.vrm').exists() else 'MISSING static/model/mira.vrm'}",
           flush=True)
     BUS.publish({"t": "status", "v": "idle"})
     try:

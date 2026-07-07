@@ -19,7 +19,7 @@ class Display:
 
     @property
     def ok(self) -> bool:
-        # No physical display: report False so startup logs say "pantalla: off".
+        # No physical display: report False so startup logs say "display: off".
         return False
 
     def wake_animation(self) -> None:

@@ -105,98 +105,98 @@ KNOWN_TOOLS = ["web_search", "capture_frame", "detect_objects", "query_memory",
 # output_sink / input_source are deliberately NOT here: the Audio tab owns
 # those (it applies them live via pactl too, not just on next restart).
 SECTIONS: list[tuple[str, list[tuple[str, str, str, dict]]]] = [
-    ("Identidad", [
-        ("Nombre del agente", "agent_name", "text", {}),
-        ("Persona activa", "persona", "combo", {"meta": "personas"}),
-        ("Nombre de la usuaria", "user_name", "text", {}),
-        ("Idioma", "language", "combo", {"options": ["es", "en"]}),
+    ("Identity", [
+        ("Agent name", "agent_name", "text", {}),
+        ("Active persona", "persona", "combo", {"meta": "personas"}),
+        ("User's name", "user_name", "text", {}),
+        ("Language", "language", "combo", {"options": ["es", "en"]}),
     ]),
-    ("Modelo de lenguaje (LLM)", [
-        ("Modelo núcleo", "llm.core_model", "text", {}),
-        ("Modelo de fondo", "llm.background_model", "text", {}),
-        ("Modelo de embeddings", "llm.embed_model", "text", {}),
-        ("Modelo de visión (VLM)", "llm.vision_model", "text", {}),
-        ("Host de Ollama", "llm.host", "text", {}),
+    ("Language model (LLM)", [
+        ("Core model", "llm.core_model", "text", {}),
+        ("Background model", "llm.background_model", "text", {}),
+        ("Embedding model", "llm.embed_model", "text", {}),
+        ("Vision model (VLM)", "llm.vision_model", "text", {}),
+        ("Ollama host", "llm.host", "text", {}),
         ("keep_alive", "llm.keep_alive", "text", {}),
-        ("Hilos (num_thread)", "llm.num_thread", "int", {"min": 1, "max": 16}),
-        ("Temperatura", "llm.temperature", "float", {"min": 0, "max": 2, "step": 0.05}),
+        ("Threads (num_thread)", "llm.num_thread", "int", {"min": 1, "max": 16}),
+        ("Temperature", "llm.temperature", "float", {"min": 0, "max": 2, "step": 0.05}),
         ("top_k", "llm.top_k", "int", {"min": 1, "max": 200}),
         ("top_p", "llm.top_p", "float", {"min": 0, "max": 1, "step": 0.05}),
-        ("Contexto (num_ctx)", "llm.num_ctx", "int", {"min": 256, "max": 32768, "step": 256}),
+        ("Context (num_ctx)", "llm.num_ctx", "int", {"min": 256, "max": 32768, "step": 256}),
     ]),
-    ("Bucle cognitivo", [
-        ("Intervalo del tick (s)", "loop.tick_seconds", "float", {"min": 1, "max": 120, "step": 1}),
-        ("Intervalo máx. en soledad (s)", "loop.tick_seconds_max", "float", {"min": 1, "max": 300, "step": 1}),
-        ("Umbral de energía p/consolidar", "loop.consolidate_energy_threshold", "float", {"min": 0, "max": 1, "step": 0.05}),
-        ("Máx. operadores por plan", "loop.max_ops_per_plan", "int", {"min": 1, "max": 20}),
-        ("Prob. de hablar sola", "loop.speak_probability", "float", {"min": 0, "max": 1, "step": 0.01}),
-        ("Silenciosa si está sola", "loop.silent_when_alone", "bool", {}),
-        ("Horas para 'reencuentro'", "loop.reunion_hours", "float", {"min": 0, "max": 72, "step": 0.5}),
+    ("Cognitive loop", [
+        ("Tick interval (s)", "loop.tick_seconds", "float", {"min": 1, "max": 120, "step": 1}),
+        ("Max interval when alone (s)", "loop.tick_seconds_max", "float", {"min": 1, "max": 300, "step": 1}),
+        ("Energy threshold to consolidate", "loop.consolidate_energy_threshold", "float", {"min": 0, "max": 1, "step": 0.05}),
+        ("Max operators per plan", "loop.max_ops_per_plan", "int", {"min": 1, "max": 20}),
+        ("Probability of speaking alone", "loop.speak_probability", "float", {"min": 0, "max": 1, "step": 0.01}),
+        ("Silent when alone", "loop.silent_when_alone", "bool", {}),
+        ("Hours for 'reunion'", "loop.reunion_hours", "float", {"min": 0, "max": 72, "step": 0.5}),
     ]),
-    ("Memoria", [
-        ("Decaimiento (lambda)", "memory.decay_lambda", "float", {"min": 0, "max": 1, "step": 0.01}),
-        ("Peso recencia", "memory.w_recency", "float", {"min": 0, "max": 3, "step": 0.1}),
-        ("Peso importancia", "memory.w_importance", "float", {"min": 0, "max": 3, "step": 0.1}),
-        ("Peso relevancia", "memory.w_relevance", "float", {"min": 0, "max": 3, "step": 0.1}),
-        ("Recuerdos a recuperar (k)", "memory.retrieve_k", "int", {"min": 1, "max": 30}),
-        ("Podar bajo salience", "memory.prune_below_salience", "float", {"min": 0, "max": 1, "step": 0.01}),
-        ("Ruta BD (no cambiar en caliente)", "memory.db_path", "text", {}),
-        ("Ruta vectores (no cambiar en caliente)", "memory.vector_path", "text", {}),
+    ("Memory", [
+        ("Decay (lambda)", "memory.decay_lambda", "float", {"min": 0, "max": 1, "step": 0.01}),
+        ("Recency weight", "memory.w_recency", "float", {"min": 0, "max": 3, "step": 0.1}),
+        ("Importance weight", "memory.w_importance", "float", {"min": 0, "max": 3, "step": 0.1}),
+        ("Relevance weight", "memory.w_relevance", "float", {"min": 0, "max": 3, "step": 0.1}),
+        ("Memories to retrieve (k)", "memory.retrieve_k", "int", {"min": 1, "max": 30}),
+        ("Prune below salience", "memory.prune_below_salience", "float", {"min": 0, "max": 1, "step": 0.01}),
+        ("DB path (don't change live)", "memory.db_path", "text", {}),
+        ("Vector path (don't change live)", "memory.vector_path", "text", {}),
     ]),
-    ("Visión / cámara", [
-        ("Cámara activada", "perception.camera_enabled", "bool", {}),
-        ("Fuente de cámara", "perception.camera_source", "text", {}),
-        ("Rotación", "perception.camera_rotation", "combo", {"options": ["0", "90", "180", "270"]}),
-        ("Modelo YOLO", "perception.yolo_model", "text", {}),
-        ("Engine TensorRT", "perception.yolo_engine", "text", {}),
-        ("Tamaño de imagen YOLO", "perception.yolo_imgsz", "int", {"min": 160, "max": 1280, "step": 32}),
-        ("Confianza mínima YOLO", "perception.yolo_conf", "float", {"min": 0, "max": 1, "step": 0.05}),
-        ("Periodo de detección (s)", "perception.detect_period_seconds", "float", {"min": 1, "max": 60, "step": 0.5}),
+    ("Vision / camera", [
+        ("Camera enabled", "perception.camera_enabled", "bool", {}),
+        ("Camera source", "perception.camera_source", "text", {}),
+        ("Rotation", "perception.camera_rotation", "combo", {"options": ["0", "90", "180", "270"]}),
+        ("YOLO model", "perception.yolo_model", "text", {}),
+        ("TensorRT engine", "perception.yolo_engine", "text", {}),
+        ("YOLO image size", "perception.yolo_imgsz", "int", {"min": 160, "max": 1280, "step": 32}),
+        ("YOLO min confidence", "perception.yolo_conf", "float", {"min": 0, "max": 1, "step": 0.05}),
+        ("Detection period (s)", "perception.detect_period_seconds", "float", {"min": 1, "max": 60, "step": 0.5}),
     ]),
-    ("Voz y escucha", [
-        ("Micrófono activado", "perception.audio_enabled", "bool", {}),
-        ("Modo conversacional", "perception.conversational", "bool", {}),
-        ("Dispositivo de entrada (Pulse)", "perception.input_device", "text", {}),
-        ("Modo de activación", "perception.wake_mode", "combo", {"options": ["asr", "wakeword", "energy"]}),
-        ("Frases de activación (una por línea)", "perception.wake_phrases", "lines", {}),
-        ("Umbral difuso de activación", "perception.wake_fuzzy_threshold", "float", {"min": 0, "max": 1, "step": 0.01}),
-        ("Nivel de energía de voz", "perception.voice_onset_level", "int", {"min": 0, "max": 5000, "step": 10}),
-        ("Modelo de wakeword", "perception.wakeword_model", "text", {}),
-        ("Umbral de wakeword", "perception.wakeword_threshold", "float", {"min": 0, "max": 1, "step": 0.01}),
-        ("Modelo ASR (conversación)", "perception.asr_model", "combo", {"options": ["tiny", "base", "small", "medium", "large-v3"]}),
-        ("Beam size ASR", "perception.asr_beam", "int", {"min": 1, "max": 10}),
-        ("Modelo ASR (wake)", "perception.wake_asr_model", "combo", {"options": ["tiny", "base", "small"]}),
-        ("Sample rate forzado (Hz, vacío=auto)", "perception.input_sample_rate", "int_null", {}),
-        ("Debug del wake en logs", "perception.wake_debug", "bool", {}),
+    ("Voice and listening", [
+        ("Microphone enabled", "perception.audio_enabled", "bool", {}),
+        ("Conversational mode", "perception.conversational", "bool", {}),
+        ("Input device (Pulse)", "perception.input_device", "text", {}),
+        ("Wake mode", "perception.wake_mode", "combo", {"options": ["asr", "wakeword", "energy"]}),
+        ("Wake phrases (one per line)", "perception.wake_phrases", "lines", {}),
+        ("Wake fuzzy threshold", "perception.wake_fuzzy_threshold", "float", {"min": 0, "max": 1, "step": 0.01}),
+        ("Voice onset energy level", "perception.voice_onset_level", "int", {"min": 0, "max": 5000, "step": 10}),
+        ("Wakeword model", "perception.wakeword_model", "text", {}),
+        ("Wakeword threshold", "perception.wakeword_threshold", "float", {"min": 0, "max": 1, "step": 0.01}),
+        ("ASR model (conversation)", "perception.asr_model", "combo", {"options": ["tiny", "base", "small", "medium", "large-v3"]}),
+        ("ASR beam size", "perception.asr_beam", "int", {"min": 1, "max": 10}),
+        ("ASR model (wake)", "perception.wake_asr_model", "combo", {"options": ["tiny", "base", "small"]}),
+        ("Forced sample rate (Hz, empty=auto)", "perception.input_sample_rate", "int_null", {}),
+        ("Wake debug in logs", "perception.wake_debug", "bool", {}),
     ]),
-    ("Síntesis de voz (TTS)", [
-        ("TTS activado", "voice.tts_enabled", "bool", {}),
-        ("Binario de Piper", "voice.piper_bin", "text", {}),
-        ("Voz principal", "voice.voice_model", "combo", {"meta": "voices"}),
-        ("Voz de respaldo", "voice.voice_fallback", "combo_entry", {"meta": "voices"}),
-        ("Sample rate de Piper", "voice.piper_rate", "int", {"min": 8000, "max": 48000, "step": 1000}),
-        ("Volumen de voz (%)", "voice.tts_volume", "int", {"min": 0, "max": 150}),
-        ("Voz en inglés (opcional)", "voice.voice_model_en", "combo_entry", {"meta": "voices"}),
-        ("Retardo boca-avatar (ms)", "voice.avatar_mouth_delay_ms", "int", {"min": 0, "max": 1000, "step": 10}),
+    ("Speech synthesis (TTS)", [
+        ("TTS enabled", "voice.tts_enabled", "bool", {}),
+        ("Piper binary", "voice.piper_bin", "text", {}),
+        ("Main voice", "voice.voice_model", "combo", {"meta": "voices"}),
+        ("Fallback voice", "voice.voice_fallback", "combo_entry", {"meta": "voices"}),
+        ("Piper sample rate", "voice.piper_rate", "int", {"min": 8000, "max": 48000, "step": 1000}),
+        ("Voice volume (%)", "voice.tts_volume", "int", {"min": 0, "max": 150}),
+        ("English voice (optional)", "voice.voice_model_en", "combo_entry", {"meta": "voices"}),
+        ("Mouth-avatar delay (ms)", "voice.avatar_mouth_delay_ms", "int", {"min": 0, "max": 1000, "step": 10}),
     ]),
-    ("Avatar / interfaz", [
-        ("Caras 2D activadas", "ui.faces_enabled", "bool", {}),
-        ("Carpeta de caras", "ui.faces_dir", "text", {}),
+    ("Avatar / interface", [
+        ("2D faces enabled", "ui.faces_enabled", "bool", {}),
+        ("Faces folder", "ui.faces_dir", "text", {}),
     ]),
-    ("Herramientas", [
-        ("Búsqueda web activada", "tools.web_search_enabled", "bool", {}),
-        ("Límite de búsqueda web (s)", "tools.web_rate_limit_seconds", "float", {"min": 0, "max": 120, "step": 1}),
-        ("Ejecutar Python activado", "tools.run_python_enabled", "bool", {}),
-        ("Timeout de run_python (s)", "tools.run_python_timeout", "int", {"min": 1, "max": 60}),
-        ("GPIO activado", "tools.gpio_enabled", "bool", {}),
+    ("Tools", [
+        ("Web search enabled", "tools.web_search_enabled", "bool", {}),
+        ("Web search rate limit (s)", "tools.web_rate_limit_seconds", "float", {"min": 0, "max": 120, "step": 1}),
+        ("Run Python enabled", "tools.run_python_enabled", "bool", {}),
+        ("run_python timeout (s)", "tools.run_python_timeout", "int", {"min": 1, "max": 60}),
+        ("GPIO enabled", "tools.gpio_enabled", "bool", {}),
     ]),
-    ("Música y Spotify", [
-        ("Música activada", "music.enabled", "bool", {}),
-        ("Dispositivo Spotify preferido", "music.preferred_device", "text", {}),
-        ("Volumen de ducking (%)", "music.duck_volume", "int", {"min": 0, "max": 100}),
-        ("Client ID de Spotify", "music.spotify.client_id", "text", {}),
-        ("Client secret de Spotify", "music.spotify.client_secret", "password", {}),
-        ("Redirect URI de Spotify", "music.spotify.redirect_uri", "text", {}),
+    ("Music and Spotify", [
+        ("Music enabled", "music.enabled", "bool", {}),
+        ("Preferred Spotify device", "music.preferred_device", "text", {}),
+        ("Ducking volume (%)", "music.duck_volume", "int", {"min": 0, "max": 100}),
+        ("Spotify client ID", "music.spotify.client_id", "text", {}),
+        ("Spotify client secret", "music.spotify.client_secret", "password", {}),
+        ("Spotify redirect URI", "music.spotify.redirect_uri", "text", {}),
     ]),
 ]
 
@@ -272,16 +272,15 @@ def build_config_form(cfg: dict, meta: dict) -> tuple[Gtk.Widget, list]:
     outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                     margin=14)
     note = Gtk.Label(
-        label="La entrada/salida de audio (micrófono/altavoz) se gestiona "
-              "en la pestaña Audio. Los cambios de aquí se aplican al "
-              "reiniciar a Mira.",
+        label="Audio input/output (microphone/speaker) is managed in the "
+              "Audio tab. Changes made here apply when Mira restarts.",
         wrap=True, xalign=0)
     note.get_style_context().add_class("dim-label")
     outer.pack_start(note, False, False, 0)
 
     getters: list[tuple[str, callable]] = []
     for title, fields in SECTIONS:
-        expander = Gtk.Expander(label=f"  {title}", expanded=(title == "Identidad"))
+        expander = Gtk.Expander(label=f"  {title}", expanded=(title == "Identity"))
         grid = Gtk.Grid(row_spacing=8, column_spacing=14, margin=10)
         for row, (label, path, kind, extra) in enumerate(fields):
             lbl = Gtk.Label(label=label, xalign=0)
@@ -296,7 +295,7 @@ def build_config_form(cfg: dict, meta: dict) -> tuple[Gtk.Widget, list]:
         outer.pack_start(expander, False, False, 0)
 
     # safety.allowlist_tools: friendlier checklist instead of raw JSON list.
-    expander = Gtk.Expander(label="  Seguridad — herramientas permitidas")
+    expander = Gtk.Expander(label="  Security — allowed tools")
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=10)
     current = set(get_path(cfg, "safety.allowlist_tools", []) or [])
     checks: list[tuple[str, Gtk.CheckButton]] = []
@@ -309,8 +308,8 @@ def build_config_form(cfg: dict, meta: dict) -> tuple[Gtk.Widget, list]:
     box.pack_start(flow, False, False, 0)
     extra_tools = sorted(current - set(KNOWN_TOOLS))
     extra_entry = Gtk.Entry(text=", ".join(extra_tools),
-                            placeholder_text="otras tools, separadas por coma")
-    box.pack_start(Gtk.Label(label="Otras (no listadas arriba):", xalign=0), False, False, 0)
+                            placeholder_text="other tools, comma-separated")
+    box.pack_start(Gtk.Label(label="Others (not listed above):", xalign=0), False, False, 0)
     box.pack_start(extra_entry, False, False, 0)
     expander.add(box)
     outer.pack_start(expander, False, False, 0)
@@ -330,7 +329,7 @@ def build_config_form(cfg: dict, meta: dict) -> tuple[Gtk.Widget, list]:
 
 class MiraSetupWindow(Gtk.ApplicationWindow):
     def __init__(self, app: Gtk.Application):
-        super().__init__(application=app, title="Mira — Configuración",
+        super().__init__(application=app, title="Mira — Setup",
                          default_width=980, default_height=680)
         self.cfg: dict = {}
         self.meta: dict = {"personas": [], "voices": []}
@@ -339,18 +338,18 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
         self._mic_stop = threading.Event()
 
         header = Gtk.HeaderBar(show_close_button=True, title="Mira",
-                               subtitle="configuración y ajustes")
+                               subtitle="setup and settings")
         self.set_titlebar(header)
-        save_btn = Gtk.Button(label="Guardar")
+        save_btn = Gtk.Button(label="Save")
         save_btn.get_style_context().add_class("suggested-action")
         save_btn.connect("clicked", self.on_save)
         header.pack_end(save_btn)
-        restart_btn = Gtk.Button(label="Guardar y reiniciar Mira")
+        restart_btn = Gtk.Button(label="Save and restart Mira")
         restart_btn.connect("clicked", self.on_save_and_restart)
         header.pack_end(restart_btn)
         reload_btn = Gtk.Button.new_from_icon_name(
             "view-refresh-symbolic", Gtk.IconSize.BUTTON)
-        reload_btn.set_tooltip_text("Recargar todo desde el panel")
+        reload_btn.set_tooltip_text("Reload everything from the panel")
         reload_btn.connect("clicked", lambda *_: self.reload_all())
         header.pack_start(reload_btn)
 
@@ -371,11 +370,11 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
         self.page_control = self._build_placeholder()
         self.page_doctor = self._build_placeholder()
         self.page_logs = self._build_placeholder()
-        self.stack.add_titled(self.page_setup, "setup", "Inicio rápido")
-        self.stack.add_titled(self.page_config, "config", "Configuración")
+        self.stack.add_titled(self.page_setup, "setup", "Quick start")
+        self.stack.add_titled(self.page_config, "config", "Configuration")
         self.stack.add_titled(self.page_audio, "audio", "Audio")
-        self.stack.add_titled(self.page_control, "control", "Servicios")
-        self.stack.add_titled(self.page_doctor, "doctor", "Diagnóstico")
+        self.stack.add_titled(self.page_control, "control", "Services")
+        self.stack.add_titled(self.page_doctor, "doctor", "Diagnostics")
         self.stack.add_titled(self.page_logs, "logs", "Logs")
 
         self._log_offset = -1
@@ -408,7 +407,7 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
             self.meta = api_get("/api/meta")
             self.cfg = api_get("/api/config")
         except Exception as e:
-            toast(self, f"No se pudo hablar con el panel: {e}")
+            toast(self, f"Could not talk to the panel: {e}")
             return False
         self._rebuild_setup()
         self._rebuild_config()
@@ -424,11 +423,11 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
                      margin=24)
         title = Gtk.Label(xalign=0)
-        title.set_markup("<span size='x-large' weight='bold'>Inicio rápido</span>")
+        title.set_markup("<span size='x-large' weight='bold'>Quick start</span>")
         box.pack_start(title, False, False, 0)
         box.pack_start(Gtk.Label(
-            label="Lo esencial para que Mira hable con quien tú quieras, "
-                 "en el idioma que quieras.", xalign=0, wrap=True), False, False, 0)
+            label="The essentials so Mira talks to whoever you want, "
+                 "in whatever language you want.", xalign=0, wrap=True), False, False, 0)
 
         grid = Gtk.Grid(row_spacing=10, column_spacing=14)
 
@@ -440,11 +439,11 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
 
         name_e = Gtk.Entry(text=get_path(self.cfg, "agent_name", "Mira"))
         name_e.connect("changed", lambda w: set_path(self.cfg, "agent_name", w.get_text()))
-        row(0, "Nombre del agente", name_e)
+        row(0, "Agent name", name_e)
 
         user_e = Gtk.Entry(text=get_path(self.cfg, "user_name", ""))
         user_e.connect("changed", lambda w: set_path(self.cfg, "user_name", w.get_text()))
-        row(1, "Tu nombre", user_e)
+        row(1, "Your name", user_e)
 
         personas = self.meta.get("personas", [])
         persona_c = Gtk.ComboBoxText()
@@ -461,7 +460,7 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
             lang_c.append_text(opt)
         lang_c.set_active(0 if get_path(self.cfg, "language", "es") == "es" else 1)
         lang_c.connect("changed", lambda w: set_path(self.cfg, "language", w.get_active_text()))
-        row(3, "Idioma", lang_c)
+        row(3, "Language", lang_c)
 
         voices = self.meta.get("voices", [])
         voice_c = Gtk.ComboBoxText()
@@ -471,15 +470,15 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
         if cur_v in voices:
             voice_c.set_active(voices.index(cur_v))
         voice_c.connect("changed", lambda w: set_path(self.cfg, "voice.voice_model", w.get_active_text()))
-        row(4, "Voz", voice_c)
+        row(4, "Voice", voice_c)
 
         box.pack_start(grid, False, False, 0)
 
         btn_box = Gtk.Box(spacing=8)
-        test_btn = Gtk.Button(label="Probar voz")
+        test_btn = Gtk.Button(label="Test voice")
         test_btn.connect("clicked", self.on_test_voice)
         btn_box.pack_start(test_btn, False, False, 0)
-        save_btn = Gtk.Button(label="Guardar inicio rápido")
+        save_btn = Gtk.Button(label="Save quick start")
         save_btn.get_style_context().add_class("suggested-action")
         save_btn.connect("clicked", self.on_save)
         btn_box.pack_start(save_btn, False, False, 0)
@@ -487,8 +486,8 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
 
         box.pack_start(Gtk.Separator(), False, False, 6)
         box.pack_start(Gtk.Label(
-            label="Spotify, audio, herramientas y el resto de variables "
-                 "están en las otras pestañas.", xalign=0, wrap=True), False, False, 0)
+            label="Spotify, audio, tools, and the rest of the settings "
+                 "are in the other tabs.", xalign=0, wrap=True), False, False, 0)
 
         self._fill_page(self.page_setup, box)
 
@@ -496,11 +495,11 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
         try:
             phrase = ("Hola, probando mi voz. ¿Se me escucha bien?"
                      if get_path(self.cfg, "language", "es") == "es"
-                     else "Hi, testing my voice. Can you hear me okay?")
+                     else "Hello, testing my voice. Can you hear me okay?")
             r = api_post("/api/speak", {"text": phrase})
             toast(self, r.get("msg", "ok" if r.get("ok") else "error"))
         except Exception as e:
-            toast(self, f"Error probando la voz: {e}")
+            toast(self, f"Error testing the voice: {e}")
 
     # ------------------------------------------------------------- config
 
@@ -520,20 +519,20 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
         self._collect()
         try:
             r = api_post("/api/config", self.cfg)
-            toast(self, r.get("msg", "guardado"))
+            toast(self, r.get("msg", "saved"))
         except Exception as e:
-            toast(self, f"No se pudo guardar: {e}")
+            toast(self, f"Could not save: {e}")
 
     def on_save_and_restart(self, *_a):
         self._collect()
         try:
             r = api_post("/api/config", self.cfg)
             if not r.get("ok", True) and "error" in r:
-                toast(self, f"No se guardó: {r['error']}")
+                toast(self, f"Not saved: {r['error']}")
                 return
             r2 = api_post("/api/service", {"name": "mira.service", "action": "restart"})
-            toast(self, "Guardado y Mira reiniciada" if r2.get("ok")
-                 else f"Guardado, pero el reinicio falló: {r2.get('msg')}")
+            toast(self, "Saved and Mira restarted" if r2.get("ok")
+                 else f"Saved, but the restart failed: {r2.get('msg')}")
         except Exception as e:
             toast(self, f"Error: {e}")
 
@@ -543,7 +542,7 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
         try:
             audio = api_get("/api/audio")
         except Exception as e:
-            toast(self, f"No se pudo leer el audio: {e}")
+            toast(self, f"Could not read the audio: {e}")
             return
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, margin=18)
 
@@ -561,7 +560,7 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
                 row_box.pack_start(radio, False, False, 0)
                 label_text = dev["description"]
                 if dev["name"] == configured_name:
-                    label_text += "  (en config.json)"
+                    label_text += "  (in config.json)"
                 lbl = Gtk.Label(label=label_text, xalign=0)
                 row_box.pack_start(lbl, True, True, 0)
                 vol_lbl = Gtk.Label(label=f"{dev['volume']}%")
@@ -573,7 +572,7 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
                             return
                         try:
                             r = api_post("/api/audio_select", {"kind": kind, "name": name})
-                            toast(self, r.get("msg", "listo"))
+                            toast(self, r.get("msg", "done"))
                         except Exception as e:
                             toast(self, f"Error: {e}")
                     return handler
@@ -583,11 +582,11 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
                 listbox.add(lbrow)
             box.pack_start(listbox, False, False, 0)
 
-        device_section("Salida de audio (altavoz)", audio["sinks"],
+        device_section("Audio output (speaker)", audio["sinks"],
                        audio["default_sink"], audio["configured_sink"], "sink")
 
         vol_box = Gtk.Box(spacing=8)
-        vol_box.pack_start(Gtk.Label(label="Volumen de voz"), False, False, 0)
+        vol_box.pack_start(Gtk.Label(label="Voice volume"), False, False, 0)
         vol_adj = Gtk.Adjustment(value=get_path(self.cfg, "voice.tts_volume", 78),
                                  lower=0, upper=150, step_increment=1)
         vol_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=vol_adj,
@@ -606,24 +605,24 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
         vol_box.pack_start(vol_scale, True, True, 0)
         box.pack_start(vol_box, False, False, 0)
 
-        test_speaker = Gtk.Button(label="Probar altavoz")
+        test_speaker = Gtk.Button(label="Test speaker")
         test_speaker.connect("clicked", self.on_test_voice)
         box.pack_start(test_speaker, False, False, 4)
 
         box.pack_start(Gtk.Separator(), False, False, 4)
 
-        device_section("Entrada de audio (micrófono)", audio["sources"],
+        device_section("Audio input (microphone)", audio["sources"],
                        audio["default_source"], audio["configured_source"], "source")
 
         mic_box = Gtk.Box(spacing=8)
-        test_mic = Gtk.Button(label="Probar micrófono (3 s)")
+        test_mic = Gtk.Button(label="Test microphone (3 s)")
         mic_level = Gtk.LevelBar(min_value=0, max_value=1.0, hexpand=True)
         test_mic.connect("clicked", lambda *_: self._start_mic_test(mic_level))
         mic_box.pack_start(test_mic, False, False, 0)
         mic_box.pack_start(mic_level, True, True, 0)
         box.pack_start(mic_box, False, False, 4)
 
-        refresh = Gtk.Button(label="Refrescar dispositivos")
+        refresh = Gtk.Button(label="Refresh devices")
         refresh.connect("clicked", lambda *_: self._rebuild_audio())
         box.pack_start(refresh, False, False, 4)
 
@@ -666,11 +665,11 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
     def _rebuild_control(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=18)
         self._control_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.pack_start(Gtk.Label(label="<b>Servicios</b>", use_markup=True, xalign=0),
+        box.pack_start(Gtk.Label(label="<b>Services</b>", use_markup=True, xalign=0),
                       False, False, 0)
         box.pack_start(self._control_box, False, False, 0)
         self._stats_label = Gtk.Label(xalign=0, wrap=True)
-        box.pack_start(Gtk.Label(label="<b>Sistema</b>", use_markup=True, xalign=0),
+        box.pack_start(Gtk.Label(label="<b>System</b>", use_markup=True, xalign=0),
                       False, False, 10)
         box.pack_start(self._stats_label, False, False, 0)
         self._fill_page(self.page_control, box)
@@ -704,7 +703,7 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
         self._stats_label.set_text(
             f"RAM: {gb(m['total'] - m['available']):.1f} / {gb(m['total']):.1f} GB   ·   "
             f"Swap: {gb(m['swap_used']):.1f} / {gb(m['swap_total']):.1f} GB   ·   "
-            f"Carga: {' '.join(status['load'])}   ·   "
+            f"Load: {' '.join(status['load'])}   ·   "
             f"Temps: {', '.join(f'{k}={v}°C' for k, v in status['temps'].items())}")
         return True
 
@@ -712,7 +711,7 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
         def handler(*_a):
             try:
                 r = api_post("/api/service", {"name": name, "action": action})
-                toast(self, r.get("msg", "listo"))
+                toast(self, r.get("msg", "done"))
             except Exception as e:
                 toast(self, f"Error: {e}")
             self._tick_control()
@@ -722,7 +721,7 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
 
     def _rebuild_doctor(self, checks=None):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=18)
-        btn = Gtk.Button(label="Ejecutar diagnóstico")
+        btn = Gtk.Button(label="Run diagnostics")
         btn.connect("clicked", lambda *_: self._run_doctor())
         box.pack_start(btn, False, False, 0)
         self._doctor_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -777,9 +776,9 @@ class MiraSetupWindow(Gtk.ApplicationWindow):
         self._log_combo.set_active(0)
         self._log_combo.connect("changed", lambda *_: self._reset_log())
         toolbar.pack_start(self._log_combo, False, False, 0)
-        self._log_filter = Gtk.Entry(placeholder_text="filtrar (p. ej. EAR, ERROR)…")
+        self._log_filter = Gtk.Entry(placeholder_text="filter (e.g. EAR, ERROR)…")
         toolbar.pack_start(self._log_filter, True, True, 0)
-        clear_btn = Gtk.Button(label="Limpiar vista")
+        clear_btn = Gtk.Button(label="Clear view")
         clear_btn.connect("clicked", lambda *_: self._log_buffer.set_text(""))
         toolbar.pack_start(clear_btn, False, False, 0)
         box.pack_start(toolbar, False, False, 0)
@@ -837,8 +836,8 @@ def main():
         d = Gtk.MessageDialog(
             transient_for=None, modal=True, message_type=Gtk.MessageType.ERROR,
             buttons=Gtk.ButtonsType.OK,
-            text="No se pudo conectar con el panel de Mira (puerto 8888).\n\n"
-                "Prueba: systemctl --user restart mira-panel.service")
+            text="Could not connect to Mira's panel (port 8888).\n\n"
+                "Try: systemctl --user restart mira-panel.service")
         d.run()
         d.destroy()
         return 1

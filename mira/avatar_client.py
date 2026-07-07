@@ -1,8 +1,8 @@
-"""Emisor de eventos hacia el avatar VRM (avatar/server.py, UDP :8890).
+"""Event emitter toward the VRM avatar (avatar/server.py, UDP :8890).
 
-Fire-and-forget: si el servidor del avatar no está corriendo, los datagramas
-se pierden en el loopback sin coste ni error — Mira no depende del avatar.
-Se usa como singleton: `from .avatar_client import avatar`.
+Fire-and-forget: if the avatar server isn't running, the datagrams are
+dropped on the loopback with no cost or error — Mira doesn't depend on the avatar.
+Used as a singleton: `from .avatar_client import avatar`.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ class AvatarClient:
         except Exception:
             pass
 
-    # -- azúcar para los puntos de enganche --------------------------------
+    # -- sugar for the hook points -------------------------------------------
     def status(self, state: str) -> None:
         self.emit(t="status", v=state)
 
@@ -40,7 +40,7 @@ class AvatarClient:
 
     def emotion(self, valence: float, arousal: float,
                 min_interval: float = 2.0) -> None:
-        """Valencia/activación del estado interno; con rate-limit propio."""
+        """Valence/arousal of the internal state; self rate-limited."""
         now = time.monotonic()
         if now - self._last_emotion < min_interval:
             return

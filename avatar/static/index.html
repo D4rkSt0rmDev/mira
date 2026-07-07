@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,7 +9,7 @@
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { height: 100%; overflow: hidden; }
   body {
-    background: radial-gradient(120% 90% at 50% 20%, #232a3d 0%, #12151f 60%, #0a0c12 100%);
+    background: #000;
     font-family: system-ui, -apple-system, sans-serif;
     color: #dfe4f0;
   }
@@ -65,7 +65,7 @@
 <canvas id="scene"></canvas>
 <div id="hud">
   <div id="top">
-    <div id="status" class="off">conectando…</div>
+    <div id="status" class="off">connecting…</div>
     <div id="song"></div>
     <div id="fps"></div>
   </div>
@@ -74,8 +74,8 @@
     <div id="said" class="bubble"></div>
   </div>
 </div>
-<div id="load"><div>cargando a Mira…</div><div id="bar"><div></div></div></div>
-<div id="drop">suelta un .vrm para cambiar el modelo (solo esta sesión)</div>
+<div id="load"><div>loading Mira…</div><div id="bar"><div></div></div></div>
+<div id="drop">drop a .vrm to change the model (this session only)</div>
 <script type="importmap">
 {
   "imports": {

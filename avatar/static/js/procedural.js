@@ -1,61 +1,61 @@
 /**
- * Motor de animación procedural para el avatar VRM de Mira.
+ * Procedural animation engine for Mira's VRM avatar.
  *
- * Sin clips grabados: el movimiento se sintetiza por capas cada frame sobre
- * los huesos humanoides NORMALIZADOS de three-vrm (espacio VRM1, T-pose):
+ * No recorded clips: motion is synthesized in layers every frame on top of
+ * three-vrm's NORMALIZED humanoid bones (VRM1 space, T-pose):
  *
- *   1. pose base       — brazos abajo, codos suaves, dedos relajados
- *   2. respiración     — pecho/hombros, ritmo modulado por activación
- *   3. parpadeo        — estocástico (dobles, y tras sacadas grandes)
- *   4. micro-ruido     — pseudo-Perlin en cabeza/columna (nunca 100% quieta)
- *   5. mirada          — sacadas rápidas; la CABEZA sigue con retardo humano
- *   6. lip-sync        — visemas desde la energía real del TTS + beats al hablar
- *   7. emoción         — (valencia, activación) → expresiones + postura
- *   8. gestos          — librería en gestures.js, multi-pista (head/arms/body/full)
- *   9. micro-gestos    — fidgets programados solos según el estado
- *  10. groove          — baile con 2 estilos que se alternan
- *  11. estados         — idle/listening/thinking/speaking/music/warmup, crossfade
+ *   1. base pose       — arms down, soft elbows, relaxed fingers
+ *   2. breathing       — chest/shoulders, rate modulated by arousal
+ *   3. blinking        — stochastic (doubles, and after big saccades)
+ *   4. micro-noise     — pseudo-Perlin on head/spine (never 100% still)
+ *   5. gaze            — fast saccades; the HEAD follows with human lag
+ *   6. lip-sync        — visemes from real TTS energy + beats while speaking
+ *   7. emotion         — (valence, arousal) → expressions + posture
+ *   8. gestures        — library in gestures.js, multi-track (head/arms/body/full)
+ *   9. micro-gestures  — fidgets scheduled on their own based on state
+ *  10. groove          — dance with 2 styles that alternate
+ *  11. states          — idle/listening/thinking/speaking/music/warmup, crossfade
  *
- * Las capas ESCRIBEN la pose desde cero cada frame (sin drift). Tras
- * animator.update(dt) hay que llamar vrm.update(dt).
+ * Layers WRITE the pose from scratch every frame (no drift). After
+ * animator.update(dt) you must call vrm.update(dt).
  *
- * OJO: la posición de la cadera normalizada lleva la ALTURA del modelo;
- * solo animarla en relativo a hipsRest (escribir 0 entierra el avatar).
+ * HEADS UP: the normalized hips position carries the model's HEIGHT;
+ * only ever animate it relative to hipsRest (writing 0 buries the avatar).
  */
 import { Vector3 } from "three";
 import { GESTURES, MICRO, pickMicro, bell, env } from "./gestures.js";
 
-// ---- parámetros afinables ------------------------------------------------------
+// ---- tunable parameters ----------------------------------------------------------
 export const CONFIG = {
-  armDown: 1.12,        // rad: cuánto bajan los brazos desde la T-pose
-  elbowBend: 0.18,      // rad: flexión suave de codos
-  fingerCurl: 0.28,     // rad: curvatura de reposo de los dedos
-  breathBase: 0.20,     // Hz respiración en calma
-  breathArousal: 0.26,  // Hz extra con activación máxima
-  breathAmp: 0.02,      // rad de cabeceo del pecho al respirar
-  noiseAmp: 1.0,        // multiplicador global del micro-ruido
-  blinkMin: 2.4,        // s intervalo mínimo entre parpadeos
-  blinkRand: 3.8,       // s componente aleatoria del intervalo
-  doubleBlinkP: 0.14,   // probabilidad de parpadeo doble
-  saccadeCone: 0.15,    // amplitud de las sacadas
-  gazeSpeed: 12,        // 1/s ojos hacia el objetivo (rápidos)
-  headFollow: 3.2,      // 1/s la cabeza sigue a los ojos (lenta: retardo humano)
-  mouthAttack: 28,      // 1/s apertura de boca (rápida: sincronía percibida)
-  mouthRelease: 10,     // 1/s cierre de boca
-  exprSpeed: 3.5,       // 1/s suavizado de expresiones
-  stateSpeed: 2.5,      // 1/s crossfade entre posturas de estado
-  grooveBPM: 112,       // pulso del baile
-  grooveAmp: 1.0,       // intensidad global del baile
-  microMin: 6.5,        // s mínimo entre micro-gestos
-  microRand: 9,         // s componente aleatoria
-  beatChance: 0.5,      // prob. de gesto de énfasis en cada pico de voz
+  armDown: 1.12,        // rad: how much the arms drop from T-pose
+  elbowBend: 0.18,      // rad: soft elbow flexion
+  fingerCurl: 0.28,     // rad: resting finger curl
+  breathBase: 0.20,     // Hz breathing rate at rest
+  breathArousal: 0.26,  // Hz extra at max arousal
+  breathAmp: 0.02,      // rad of chest pitch while breathing
+  noiseAmp: 1.0,        // global micro-noise multiplier
+  blinkMin: 2.4,        // s minimum interval between blinks
+  blinkRand: 3.8,       // s random component of the interval
+  doubleBlinkP: 0.14,   // probability of a double blink
+  saccadeCone: 0.15,    // saccade amplitude
+  gazeSpeed: 12,        // 1/s eyes toward target (fast)
+  headFollow: 3.2,      // 1/s head follows the eyes (slow: human lag)
+  mouthAttack: 28,      // 1/s mouth opening (fast: perceived sync)
+  mouthRelease: 10,     // 1/s mouth closing
+  exprSpeed: 3.5,       // 1/s expression smoothing
+  stateSpeed: 2.5,      // 1/s crossfade between state postures
+  grooveBPM: 112,       // dance pulse
+  grooveAmp: 1.0,       // overall dance intensity
+  microMin: 6.5,        // s minimum between micro-gestures
+  microRand: 9,         // s random component
+  beatChance: 0.5,      // probability of an emphasis gesture on each voice peak
 };
 
 const EXPR_KEYS = ["aa", "ih", "ou", "ee", "oh", "happy", "sad", "angry",
                    "relaxed", "surprised", "blink", "blinkLeft", "blinkRight"];
 
-// visemas: frecuencia aproximada de las vocales en español (a-e-o dominan)
-// y apertura máxima por visema (las cerradas abren menos la boca).
+// visemes: approximate frequency of Spanish vowels (a-e-o dominate)
+// and max opening per viseme (closed ones open the mouth less).
 const VISEME_KEYS = ["aa", "ee", "ih", "oh", "ou"];
 const VISEME_FREQ = { aa: 4.0, ee: 2.6, ih: 1.4, oh: 2.6, ou: 1.0 };
 const VISEME_AMP  = { aa: 1.0, ee: 0.62, ih: 0.55, oh: 0.85, ou: 0.7 };
@@ -67,7 +67,7 @@ function pickWeighted(table) {
   return "aa";
 }
 
-// pseudo-Perlin barato: tres senos con frecuencias inconmensurables
+// cheap pseudo-Perlin: three sines with incommensurate frequencies
 function wnoise(t, seed) {
   return (Math.sin(t * 0.97 + seed * 12.9) +
           Math.sin(t * 1.61 + seed * 78.2) +
@@ -77,7 +77,7 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const lerp = (a, b, k) => a + (b - a) * k;
 const damp = (cur, target, speed, dt) => lerp(cur, target, 1 - Math.exp(-speed * dt));
 
-// postura por estado: [inclinación, cabeceo, ladeo, mirada-a-cámara, sacadas, groove]
+// posture per state: [lean, pitch, tilt, gaze-at-camera, saccades, groove]
 const STATES = {
   idle:      { lean: 0.00, pitch: 0.00, tilt: 0.00, gazeCam: 0.8, sacc: 1.0, groove: 0.0 },
   listening: { lean: 0.05, pitch: -0.02, tilt: 0.09, gazeCam: 1.0, sacc: 0.25, groove: 0.0 },
@@ -93,7 +93,7 @@ const CORE_BONES = [
   "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm",
   "leftHand", "rightHand",
 ];
-// dedos: para la pose de reposo (manos vivas, no tiesas de T-pose)
+// fingers: for the resting pose (living hands, not T-pose stiff)
 const FINGER_BONES = [];
 for (const side of ["left", "right"]) {
   for (const f of ["Thumb", "Index", "Middle", "Ring", "Little"]) {
@@ -104,12 +104,12 @@ for (const side of ["left", "right"]) {
 }
 const BONES = [...CORE_BONES, ...FINGER_BONES];
 
-// la cabeza fidgetea más a menudo que las manos, y éstas más que el torso
+// the head fidgets more often than the hands, and the hands more than the torso
 const MICRO_TRACK_SCALE = { head: 1.0, arms: 1.5, body: 1.9 };
 
-// follow-through: estos huesos no saltan a su objetivo, lo persiguen (1/s).
-// Las manos van último (inercia visible), los brazos casi directos — solo
-// liman discontinuidades. El resto de huesos escribe directo.
+// follow-through: these bones don't jump to their target, they chase it (1/s).
+// Hands go last (visible inertia), arms are almost direct — they only
+// smooth out discontinuities. The rest of the bones write directly.
 const LAG_SPEED = {
   head: 16, neck: 18,
   leftHand: 12, rightHand: 12,
@@ -127,7 +127,7 @@ export class MiraAnimator {
       this.nodes[b] = vrm.humanoid?.getNormalizedBoneNode(b) || null;
     }
     this.expr = vrm.expressionManager || null;
-    // qué expresiones EXISTEN en este modelo (evita try/catch cada frame)
+    // which expressions EXIST on this model (avoids try/catch every frame)
     this.exprOk = [];
     if (this.expr) {
       for (const name of ["aa", "ih", "ou", "ee", "oh", "happy", "sad",
@@ -138,12 +138,12 @@ export class MiraAnimator {
                                       : this.expr.getValue(name) !== null) {
             this.exprOk.push(name);
           }
-        } catch (e) { /* no existe */ }
+        } catch (e) { /* doesn't exist */ }
       }
     }
-    this.lag = {};                     // estado del follow-through por hueso
-    // la posición de la cadera normalizada lleva la ALTURA del modelo:
-    // animarla siempre en relativo a este reposo.
+    this.lag = {};                     // follow-through state per bone
+    // the normalized hips position carries the model's HEIGHT:
+    // always animate it relative to this rest pose.
     this.hipsRest = this.nodes.hips ? this.nodes.hips.position.clone() : null;
 
     this.t = 0;
@@ -152,10 +152,10 @@ export class MiraAnimator {
     this.pose = { ...STATES.warmup };
     this.valence = 0.2;
     this.arousal = 0.3;
-    this.moodV = 0.2;                  // humor: sigue a (valence,arousal) despacio
+    this.moodV = 0.2;                  // mood: slowly follows (valence,arousal)
     this.moodA = 0.3;
     this.emo = { happy: 0, sad: 0, angry: 0, relaxed: 0, surprised: 0 };
-    this.emoPulse = null;              // pico fugaz de expresión {k, w, t}
+    this.emoPulse = null;              // fleeting expression spike {k, w, t}
     this.exprTimer = 5 + Math.random() * 8;
 
     this.breathPhase = 0;
@@ -176,19 +176,19 @@ export class MiraAnimator {
     this.freezeViseme = null;
     this.freezePose = null;
 
-    this.gazeOff = { x: 0, y: 0 };     // ojos (rápidos)
-    this.headOff = { x: 0, y: 0 };     // cabeza (sigue con retardo)
+    this.gazeOff = { x: 0, y: 0 };     // eyes (fast)
+    this.headOff = { x: 0, y: 0 };     // head (follows with lag)
     this.gazeGoal = { x: 0, y: 0 };
     this.saccadeTimer = 0.5;
 
-    this.active = [];                  // gestos en curso: {name, def, t, fade}
-    // un reloj por pista: los fidgets de cabeza/manos/cuerpo van desacoplados
-    // (a la vez y en fase se ven mecánicos)
+    this.active = [];                  // gestures in progress: {name, def, t, fade}
+    // one clock per track: head/hands/body fidgets are decoupled
+    // (in sync and in phase they look mechanical)
     this.microT = { head: 4 + Math.random() * 5,
                     arms: 7 + Math.random() * 7,
                     body: 9 + Math.random() * 8 };
     this.groove = 0;
-    this.grooveStyle = 0;              // 0..1: mezcla entre estilo A y B
+    this.grooveStyle = 0;              // 0..1: mix between style A and B
     this.grooveStyleGoal = 0;
     this.grooveStyleTimer = 10;
 
@@ -198,12 +198,12 @@ export class MiraAnimator {
     this._v3 = new Vector3();
   }
 
-  // ---- API (eventos de Mira) ----------------------------------------------------
+  // ---- API (Mira events) ---------------------------------------------------------
   setState(s) { if (STATES[s]) this.state = s; }
   setEmotion(valence, arousal) {
     const v = Math.max(-1, Math.min(1, valence ?? 0));
-    // un salto brusco de valencia produce un pico inmediato en la cara
-    // (la deriva lenta la pone el humor en _emotion)
+    // a sharp valence jump produces an immediate spike on the face
+    // (the slow drift is handled by mood in _emotion)
     if (v - this.valence > 0.45) this.emoPulse = { k: "happy", w: 0.5, t: 0 };
     else if (v - this.valence < -0.45) this.emoPulse = { k: "sad", w: 0.4, t: 0 };
     this.valence = v;
@@ -211,10 +211,11 @@ export class MiraAnimator {
   }
   setMouth(v) { this.mouthT = clamp01(v); this.mouthHold = 0; }
 
-  /** Dispara un gesto de la librería (gestures.js). Multi-pista: un gesto de
-   *  cabeza y uno de brazos pueden convivir; "full" desplaza a los demás.
-   *  El desplazado se FUNDE en ~0.22 s (no se corta: cortar = salto de pose).
-   *  soft=true (fidgets): si la pista está ocupada, no interrumpe — se salta. */
+  /** Triggers a gesture from the library (gestures.js). Multi-track: a head
+   *  gesture and an arms gesture can coexist; "full" displaces the others.
+   *  The displaced one is CROSSFADED out over ~0.22 s (never cut: cutting =
+   *  a pose jump). soft=true (fidgets): if the track is busy, don't
+   *  interrupt — skip it. */
   playGesture(name, soft = false) {
     const def = GESTURES[name] || MICRO[name];
     if (!def) return;
@@ -223,14 +224,14 @@ export class MiraAnimator {
     if (soft && this.active.some(clash)) return;
     for (const g of this.active) if (clash(g)) g.fade = 0;
     if (this.active.length < 4) this.active.push({ name, def, t: 0, fade: -1 });
-    // al iniciar un movimiento grande de cabeza/cuerpo solemos parpadear
+    // starting a big head/body movement often triggers a blink
     if ((def.track === "full" || def.track === "head") && def.dur > 1.2 &&
         !soft && this.blinkAnim < 0 && Math.random() < 0.45) {
       this.blinkAnim = 0;
     }
   }
 
-  // ---- bucle ---------------------------------------------------------------------
+  // ---- loop -----------------------------------------------------------------------
   update(dt) {
     dt = Math.min(dt, 0.1);
     this.t += dt;
@@ -241,8 +242,8 @@ export class MiraAnimator {
       this.pose[k] = damp(this.pose[k], tgt[k], CONFIG.stateSpeed, dt);
     }
 
-    // salida del frame — objeto REUTILIZADO: crear ~45 objetos por frame
-    // generaba pausas de GC (micro-trabones visibles cada pocos segundos)
+    // frame output — REUSED object: creating ~45 objects per frame
+    // caused GC pauses (visible micro-stutters every few seconds)
     let out = this._out;
     if (!out) {
       out = this._out = { bones: {}, expr: {},
@@ -258,7 +259,7 @@ export class MiraAnimator {
     this._breathing(out, dt, t);
     this._weightShift(out, dt, t);
     this._microNoise(out, t);
-    this._gestures(out, dt);           // antes que la mirada: gazeBias
+    this._gestures(out, dt);           // before gaze: gazeBias
     this._microScheduler(dt);
     this._gaze(out, dt, t);
     this._blink(out, dt);
@@ -269,17 +270,17 @@ export class MiraAnimator {
     this._apply(out, dt);
   }
 
-  // 1. pose base
+  // 1. base pose
   _basePose(out) {
     out.bones.leftUpperArm.z += CONFIG.armDown;
     out.bones.rightUpperArm.z -= CONFIG.armDown;
-    out.bones.leftUpperArm.y -= 0.06;             // un pelín al frente (no clava
-    out.bones.rightUpperArm.y += 0.06;            // las manos en los muslos)
+    out.bones.leftUpperArm.y -= 0.06;             // a touch forward (keeps the
+    out.bones.rightUpperArm.y += 0.06;            // hands off the thighs)
     out.bones.leftLowerArm.z += CONFIG.elbowBend;
     out.bones.rightLowerArm.z -= CONFIG.elbowBend;
     out.bones.leftHand.z += 0.05;
     out.bones.rightHand.z -= 0.05;
-    // dedos relajados con variación por dedo (manos vivas)
+    // relaxed fingers with per-finger variation (living hands)
     let i = 0;
     for (const b of FINGER_BONES) {
       const left = b.startsWith("left");
@@ -290,7 +291,7 @@ export class MiraAnimator {
       out.bones[b].z += left ? curl : -curl;
       i++;
     }
-    // postura de estado + emoción
+    // state posture + emotion
     const lean = this.pose.lean;
     out.bones.spine.x += lean * 0.5;
     out.bones.chest.x += lean * 0.5;
@@ -299,13 +300,13 @@ export class MiraAnimator {
     out.bones.head.z += this.pose.tilt;
     out.bones.neck.x += (this.pose.pitch + emoPitch) * 0.5;
     out.bones.neck.z += this.pose.tilt * 0.4;
-    // hombros caídos si está triste
+    // shoulders droop when sad
     const sad = clamp01(-this.valence);
     out.bones.leftShoulder.z += sad * 0.05;
     out.bones.rightShoulder.z -= sad * 0.05;
   }
 
-  // 2. respiración (ritmo con leve irregularidad orgánica)
+  // 2. breathing (rhythm with slight organic irregularity)
   _breathing(out, dt, t) {
     const irregular = 1 + wnoise(t * 0.07, this.seed + 11) * 0.15;
     const rate = (CONFIG.breathBase + CONFIG.breathArousal * this.arousal) * irregular;
@@ -319,7 +320,7 @@ export class MiraAnimator {
     out.bones.spine.x -= b * amp * 0.3;
   }
 
-  // desplazamiento de peso lento (cadera), cada 6-18 s
+  // slow weight shift (hip), every 6-18 s
   _weightShift(out, dt, t) {
     this.shiftTimer -= dt;
     if (this.shiftTimer <= 0) {
@@ -332,7 +333,7 @@ export class MiraAnimator {
     out.bones.chest.z -= this.shift * 0.3;
   }
 
-  // 4. micro-ruido
+  // 4. micro-noise
   _microNoise(out, t) {
     const a = CONFIG.noiseAmp * (0.7 + 0.6 * this.arousal);
     out.bones.head.x += wnoise(t * 0.31, this.seed + 1) * 0.016 * a;
@@ -341,7 +342,7 @@ export class MiraAnimator {
     out.bones.neck.y += wnoise(t * 0.23, this.seed + 2) * 0.012 * a;
     out.bones.spine.y += wnoise(t * 0.11, this.seed + 4) * 0.014 * a;
     out.bones.chest.y += wnoise(t * 0.13, this.seed + 5) * 0.010 * a;
-    // los brazos tampoco están nunca 100% muertos
+    // the arms are never 100% dead either
     out.bones.leftUpperArm.z += wnoise(t * 0.17, this.seed + 21) * 0.008 * a;
     out.bones.rightUpperArm.z -= wnoise(t * 0.15, this.seed + 22) * 0.008 * a;
     out.bones.leftHand.z += wnoise(t * 0.21, this.seed + 23) * 0.02 * a;
@@ -351,19 +352,19 @@ export class MiraAnimator {
       out.bones.head.x += wnoise(t * 2.1, this.seed + 6) * 0.05 * m;
       out.bones.head.y += wnoise(t * 1.7, this.seed + 7) * 0.045 * m;
     }
-    // escuchando: micro-asentimiento de atención (backchannel), muy sutil
+    // listening: very subtle micro-nod of attention (backchannel)
     if (this.state === "listening") {
-      const k = clamp01(wnoise(t * 0.09, this.seed + 15) + 0.3);  // va y viene
+      const k = clamp01(wnoise(t * 0.09, this.seed + 15) + 0.3);  // comes and goes
       out.bones.head.x += Math.sin(t * 2.6) * 0.012 * k;
     }
   }
 
-  // 8. gestos activos (multi-pista)
+  // 8. active gestures (multi-track)
   _gestures(out, dt) {
     const ctx = this._ctx || (this._ctx = {});
     ctx.t = this.t; ctx.seed = this.seed; ctx.arousal = this.arousal;
     ctx.valence = this.valence; ctx.mouth = this.mouth;
-    // modo afinado: pose cruda por evento (deltas sobre la pose base)
+    // tuning mode: raw pose per event (deltas on top of the base pose)
     if (this.freezePose) {
       for (const [b, v] of Object.entries(this.freezePose)) {
         const r = out.bones[b];
@@ -371,7 +372,7 @@ export class MiraAnimator {
       }
       return;
     }
-    // modo afinado: ?gest=x&p=0.5 congela el gesto en ese progreso
+    // tuning mode: ?gest=x&p=0.5 freezes the gesture at that progress
     if (this.freezeGesture) {
       const { def, p } = this.freezeGesture;
       def.apply(p, out, ctx);
@@ -385,7 +386,7 @@ export class MiraAnimator {
         g.def.apply(p, out, ctx);
         continue;
       }
-      // desplazado: aplica sobre un scratch y mézclalo con peso decreciente
+      // displaced: apply on a scratch buffer and blend with decreasing weight
       g.fade += dt;
       const k = 1 - g.fade / 0.22;
       if (k <= 0) continue;
@@ -425,9 +426,9 @@ export class MiraAnimator {
     out.hipsBounce += s.hipsBounce * k;
   }
 
-  // 9. micro-gestos programados — nunca interrumpen un gesto en curso (soft)
+  // 9. scheduled micro-gestures — never interrupt an in-progress gesture (soft)
   _microScheduler(dt) {
-    if (CONFIG.microMin >= 1e8) return;          // modo captura (still)
+    if (CONFIG.microMin >= 1e8) return;          // capture mode (still)
     for (const track in this.microT) {
       this.microT[track] -= dt;
       if (this.microT[track] > 0) continue;
@@ -439,7 +440,7 @@ export class MiraAnimator {
     }
   }
 
-  // 5. mirada: ojos rápidos (sacadas), cabeza sigue con retardo
+  // 5. gaze: fast eyes (saccades), head follows with lag
   _gaze(out, dt, t) {
     this.saccadeTimer -= dt * Math.max(this.pose.sacc, 0.05);
     if (this.saccadeTimer <= 0) {
@@ -455,13 +456,13 @@ export class MiraAnimator {
                  y: (Math.random() * 2 - 1) * cone * 0.5 };
         this.saccadeTimer = 0.7 + Math.random() * 2.6;
       }
-      // tras una sacada grande, a veces se parpadea (acople natural)
+      // after a big saccade, sometimes a blink follows (natural coupling)
       const jump = Math.abs(goal.x - this.gazeGoal.x) + Math.abs(goal.y - this.gazeGoal.y);
       if (jump > 0.3 && Math.random() < 0.35 && this.blinkAnim < 0) this.blinkAnim = 0;
       this.gazeGoal = goal;
     }
     const gx = this.gazeGoal.x + out.gazeBias.x;
-    // triste → mirada ligeramente baja (sale del humor, no del último dato)
+    // sad → gaze slightly downward (comes from mood, not the latest sample)
     const gy = this.gazeGoal.y + out.gazeBias.y - clamp01(-this.moodV) * 0.22;
     this.gazeOff.x = damp(this.gazeOff.x, gx, CONFIG.gazeSpeed, dt);
     this.gazeOff.y = damp(this.gazeOff.y, gy, CONFIG.gazeSpeed, dt);
@@ -477,13 +478,13 @@ export class MiraAnimator {
       (cam.y * k + hy * (1 - k)) + this.gazeOff.y,
       cam.z * k + (1 - k) * 1.5,
     );
-    // la cabeza sigue una fracción de la mirada, con su retardo propio
+    // the head follows a fraction of the gaze, with its own lag
     out.bones.head.y += this.headOff.x * 0.3;
     out.bones.head.x -= this.headOff.y * 0.4;
     out.bones.neck.y += this.headOff.x * 0.14;
   }
 
-  // 3. parpadeo
+  // 3. blinking
   _blink(out, dt) {
     if (this.blinkAnim >= 0) {
       this.blinkAnim += dt;
@@ -510,12 +511,12 @@ export class MiraAnimator {
     out.expr.blink = Math.max(out.expr.blink, clamp01(lid));
   }
 
-  // 6. lip-sync: máquina de visemas + beats de énfasis en los picos de la voz.
-  // En vez de mezclar las 5 vocales con ruido (boca "gelatina"), se elige UNA
-  // vocal dominante por sílaba (~90-200 ms, frecuencias del español) y se hace
-  // crossfade entre ellas; la energía real del TTS manda la apertura.
+  // 6. lip-sync: viseme state machine + emphasis beats on voice peaks.
+  // Instead of blending the 5 vowels with noise ("jelly" mouth), ONE dominant
+  // vowel is picked per syllable (~90-200 ms, Spanish frequencies) and
+  // crossfaded between them; the real TTS energy drives the opening.
   _mouthUpdate(out, dt, t) {
-    if (this.freezeViseme) {                 // modo afinado ?vis=aa,0.8
+    if (this.freezeViseme) {                 // tuning mode ?vis=aa,0.8
       const { name, w } = this.freezeViseme;
       if (out.expr[name] !== undefined) out.expr[name] = clamp01(w);
       return;
@@ -525,7 +526,7 @@ export class MiraAnimator {
     const speed = this.mouthT > this.mouth ? CONFIG.mouthAttack : CONFIG.mouthRelease;
     this.mouth = damp(this.mouth, this.mouthT, speed, dt);
 
-    // beat gestual: cuando la voz "ataca" (sube fuerte), a veces enfatiza
+    // gestural beat: when the voice "attacks" (rises sharply), sometimes emphasize
     this.beatCooldown -= dt;
     if (this.state === "speaking" && this.beatCooldown <= 0 &&
         this.mouth > 0.5 && this.mouthPrev <= 0.35 &&
@@ -536,37 +537,37 @@ export class MiraAnimator {
     this.mouthPrev = this.mouth;
 
     const m = this.mouth;
-    // elegir visema al ritmo silábico; en silencio se resetea a vocal abierta
+    // pick viseme at syllable rate; resets to open vowel during silence
     this.visTimer -= dt;
     if (m > 0.04 && this.visTimer <= 0) {
       let next = this.visCur;
       while (next === this.visCur) next = pickWeighted(VISEME_FREQ);
       this.visCur = next;
-      this.visTimer = 0.09 + Math.random() * 0.11;   // 5-9 "sílabas"/s
+      this.visTimer = 0.09 + Math.random() * 0.11;   // 5-9 "syllables"/s
     } else if (m <= 0.04) {
       this.visCur = "aa";
       this.visTimer = 0;
     }
-    // crossfade entre visemas (rápido pero no instantáneo)
+    // crossfade between visemes (fast but not instantaneous)
     for (const k of VISEME_KEYS) {
       this.visW[k] = damp(this.visW[k], k === this.visCur ? 1 : 0, 16, dt);
     }
     if (m < 0.01) return;
     for (const k of VISEME_KEYS) {
-      // apertura = energía × peso del visema; "aa" de base para que la
-      // mandíbula acompañe también a las vocales cerradas
+      // opening = energy × viseme weight; "aa" as a base so the jaw
+      // also follows along on closed vowels
       const w = m * this.visW[k] * VISEME_AMP[k];
       out.expr[k] = Math.max(out.expr[k], w);
     }
     out.expr.aa = Math.max(out.expr.aa, m * 0.22);
   }
 
-  // 7. emoción — OJO: en VRoid "happy" (joy) ABRE la boca; la sonrisa
-  // sostenida usa "relaxed" (fun, boca cerrada) y joy queda para picos.
-  // Dos tiempos: el HUMOR deriva despacio hacia (valence,arousal) — la cara
-  // no salta con cada dato — y encima van PICOS fugaces (cambio brusco de
-  // valencia, micro-expresiones espontáneas). Las expresiones suben rápido
-  // y se desvanecen despacio, como en una cara real.
+  // 7. emotion — HEADS UP: in VRoid "happy" (joy) OPENS the mouth; the
+  // sustained smile uses "relaxed" (fun, closed mouth) and joy is reserved
+  // for spikes. Two timescales: MOOD drifts slowly toward (valence,arousal)
+  // — the face doesn't jump with every sample — and on top of that there are
+  // fleeting SPIKES (sharp valence change, spontaneous micro-expressions).
+  // Expressions rise fast and fade slowly, like a real face.
   _emotion(out, dt) {
     this.moodV = damp(this.moodV, this.valence, 0.6, dt);
     this.moodA = damp(this.moodA, this.arousal, 0.6, dt);
@@ -579,13 +580,13 @@ export class MiraAnimator {
       angry: clamp01(-v) * clamp01(a - 0.55) * 1.3,
       surprised: clamp01(a - 0.75) * 1.6,
     };
-    // micro-expresiones espontáneas acordes al humor (la cara nunca es una máscara)
+    // spontaneous micro-expressions matching the mood (the face is never a mask)
     this.exprTimer -= dt;
     if (this.exprTimer <= 0 && !this.emoPulse) {
       this.exprTimer = 7 + Math.random() * 11;
       const r = Math.random();
       if (v > 0.15) {
-        // solo "relaxed" (fun): "happy" (joy) abre la boca y en reposo queda rara
+        // "relaxed" only: "happy" (joy) opens the mouth and looks odd at rest
         this.emoPulse = { k: "relaxed", w: r < 0.6 ? 0.3 : 0.42, t: 0 };
       } else if (v > -0.2 && r < 0.5) {
         this.emoPulse = { k: "relaxed", w: 0.22, t: 0 };
@@ -598,7 +599,7 @@ export class MiraAnimator {
       tgt[P.k] = Math.min(1, (tgt[P.k] || 0) + P.w * e);
       if (P.t >= 1.5) this.emoPulse = null;
     }
-    // mientras habla, la sonrisa se retira para no pelearse con los visemas
+    // while speaking, the smile backs off so it doesn't fight the visemes
     const talk = 1 - 0.65 * this.mouth;
     tgt.relaxed *= talk;
     tgt.happy *= talk;
@@ -607,12 +608,12 @@ export class MiraAnimator {
       this.emo[k] = damp(this.emo[k], tgt[k], sp, dt);
       out.expr[k] = Math.max(out.expr[k], this.emo[k]);
     }
-    // sonreír entrecierra un poco los ojos (squint cálido)
+    // smiling narrows the eyes a bit (warm squint)
     const squint = this.emo.happy * 0.32 + this.emo.relaxed * 0.14;
     out.expr.blink = Math.max(out.expr.blink, clamp01(squint));
   }
 
-  // 10. groove: dos estilos (A balanceo lateral · B bob con brazos) que se alternan
+  // 10. groove: two styles (A side-to-side sway · B bob with arms) that alternate
   _groove(out, dt, t) {
     this.groove = damp(this.groove, this.pose.groove * CONFIG.grooveAmp, 1.2, dt);
     const g = this.groove;
@@ -630,12 +631,12 @@ export class MiraAnimator {
 
     const beat = (CONFIG.grooveBPM / 60) * Math.PI;
     const bt = this.t * beat;
-    // estilo A: balanceo lateral con contrapeso
+    // style A: side-to-side sway with counterweight
     out.bones.hips.z += Math.sin(bt * 0.5) * 0.06 * g * A;
     out.bones.spine.z -= Math.sin(bt * 0.5) * 0.04 * g * A;
     out.bones.head.z += Math.sin(bt * 0.5 + 1.2) * 0.05 * g * A;
     out.bones.head.y += Math.sin(bt * 0.25) * 0.06 * g * A;
-    // estilo B: bob vertical con bombeo suave de brazos
+    // style B: vertical bob with gentle arm pumping
     const bounce = Math.abs(Math.sin(bt)) * B + out.hipsBounce;
     out.bones.head.x += Math.sin(bt * 2 + 0.6) * 0.05 * g * B;
     out.bones.leftUpperArm.z += Math.sin(bt + 0.3) * 0.09 * g * B;
@@ -649,7 +650,7 @@ export class MiraAnimator {
     out.expr.happy = Math.max(out.expr.happy, 0.1 * g);
   }
 
-  // vuelca el frame a los huesos y expresiones
+  // dumps the frame onto the bones and expressions
   _apply(out, dt) {
     for (const b of BONES) {
       const n = this.nodes[b];
@@ -657,7 +658,7 @@ export class MiraAnimator {
       const r = out.bones[b];
       const sp = LAG_SPEED[b];
       if (sp && !this.freezePose && !this.freezeGesture) {
-        // follow-through: persigue el objetivo con retardo propio del hueso
+        // follow-through: chases the target with the bone's own lag
         let s = this.lag[b];
         if (!s) s = this.lag[b] = { x: r.x, y: r.y, z: r.z };
         s.x = damp(s.x, r.x, sp, dt);
@@ -672,7 +673,7 @@ export class MiraAnimator {
       this.nodes.hips.position.y = this.hipsRest.y - out.hipsBounce;
     }
     if (!this.expr) return;
-    // solo expresiones que EXISTEN en el modelo (sin try/catch por frame)
+    // only expressions that EXIST on the model (no try/catch every frame)
     for (const name of this.exprOk) {
       this.expr.setValue(name, clamp01(out.expr[name]));
     }

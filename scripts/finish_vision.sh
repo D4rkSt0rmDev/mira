@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
-# Completa la Fase C (visión) sin romper el OpenCV+CUDA del sistema:
-#  - torchvision compatible con torch 2.8.0
-#  - ultralytics con --no-deps (evita opencv-python de PyPI, que no trae
-#    GStreamer/CUDA y pisaría el cv2 del sistema)
-#  - re-pin de numpy 1.x (crítico para cv2/TensorRT)
-#  - construcción del engine YOLO11n TensorRT FP16
+# Finishes Phase C (vision) without breaking the system's OpenCV+CUDA:
+#  - torchvision compatible with torch 2.8.0
+#  - ultralytics with --no-deps (avoids PyPI's opencv-python, which lacks
+#    GStreamer/CUDA and would clobber the system's cv2)
+#  - re-pin numpy 1.x (critical for cv2/TensorRT)
+#  - build the YOLO11n TensorRT FP16 engine
 set -uo pipefail
 cd /home/d4rkst0rm/mira
 source venv/bin/activate
 IDX="https://pypi.jetson-ai-lab.io/jp6/cu126"
 
-echo "== esperando a que termine la instalación de torch 2.8 =="
+echo "== waiting for the torch 2.8 install to finish =="
 until ! pgrep -f 'torch==2.8' >/dev/null 2>&1; do sleep 5; done
 
-echo "== torchvision 0.23.0 (compatible con torch 2.8.0) =="
+echo "== torchvision 0.23.0 (compatible with torch 2.8.0) =="
 pip install --no-cache-dir "torchvision==0.23.0" --index-url "$IDX" 2>&1 | tail -3
 
-echo "== ultralytics (--no-deps, preservando cv2 del sistema) =="
+echo "== ultralytics (--no-deps, preserving the system's cv2) =="
 pip install --no-cache-dir --no-deps ultralytics ultralytics-thop 2>&1 | tail -2
-echo "== deps mínimas de ultralytics (sin opencv-python) =="
+echo "== minimal ultralytics deps (no opencv-python) =="
 pip install --no-cache-dir pandas matplotlib pyyaml tqdm psutil py-cpuinfo requests onnx onnxslim 2>&1 | tail -3
 
-echo "== RE-PIN numpy 1.26.4 (obligatorio para cv2/TensorRT) =="
+echo "== RE-PIN numpy 1.26.4 (required for cv2/TensorRT) =="
 pip install --no-cache-dir "numpy==1.26.4" 2>&1 | tail -2
 
-echo "== verificación torch/cv2/ultralytics =="
+echo "== torch/cv2/ultralytics check =="
 python - <<'PY'
 import warnings; warnings.filterwarnings("ignore")
 import torch, cv2
@@ -34,7 +34,7 @@ print("cv2", cv2.__version__)
 import ultralytics; print("ultralytics", ultralytics.__version__)
 PY
 
-echo "== construyendo engine YOLO11n TensorRT FP16 =="
+echo "== building the YOLO11n TensorRT FP16 engine =="
 python scripts/export_yolo.py 2>&1 | tail -8
 ls -la models/ 2>/dev/null
-echo "== FASE C COMPLETADA =="
+echo "== PHASE C COMPLETE =="

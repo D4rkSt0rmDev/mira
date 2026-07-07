@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Prueba del engine YOLO11n TensorRT sobre una imagen de muestra (bus.jpg).
+"""Tests the YOLO11n TensorRT engine on a sample image (bus.jpg).
 
-Demuestra que la detección acelerada funciona de verdad, con etiquetas y
-confianzas, independientemente de lo que haya frente a la cámara CSI.
+Demonstrates that accelerated detection actually works, with labels and
+confidences, independent of whatever's in front of the CSI camera.
 """
 import sys
 from pathlib import Path
@@ -25,14 +25,14 @@ def main():
         try:
             urllib.request.urlretrieve(url, SAMPLE)
         except Exception as e:
-            print(f"no pude descargar imagen de muestra: {e}")
+            print(f"couldn't download sample image: {e}")
             return 1
     cfg = load_config()
     det = Detector(cfg.perception)
-    print("backend:", det.backend, "| disponible:", det.available)
+    print("backend:", det.backend, "| available:", det.available)
     frame = cv2.imread(str(SAMPLE))
     dets = det.detect(frame)
-    print("DETECCIONES:", dets)
+    print("DETECTIONS:", dets)
     return 0
 
 

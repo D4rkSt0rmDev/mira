@@ -1,11 +1,11 @@
-"""Percepción: worker de cámara/visión + eventos de novedad (blueprint §4).
+"""Perception: camera/vision worker + novelty events (blueprint §4).
 
-Envuelve Camera + Detector. Ofrece:
-  - detect_now()     : detección síncrona bajo demanda (tool detect_objects).
-  - capture_frame()  : último frame (para VLM puntual).
-  - run()            : bucle async que detecta periódicamente y empuja Eventos a
-                       una cola; marca novedad (objeto no visto antes) para excitar
-                       la curiosidad del estado homeostático.
+Wraps Camera + Detector. Provides:
+  - detect_now()     : synchronous on-demand detection (detect_objects tool).
+  - capture_frame()  : latest frame (for a one-off VLM call).
+  - run()            : async loop that periodically detects and pushes Events to
+                       a queue; flags novelty (an object not seen before) to
+                       excite the homeostatic state's curiosity.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ class Perception:
         self.detector = Detector(cfg) if self.enabled else None
         self._seen_labels: set[str] = set()
         self._last_frame = None
-        self._lock = threading.Lock()   # serializa acceso a cámara/detector
+        self._lock = threading.Lock()   # serializes access to camera/detector
 
     @property
     def vision_available(self) -> bool:
@@ -50,10 +50,10 @@ class Perception:
 
     async def run(self, queue: "asyncio.Queue[Event]") -> None:
         if not self.vision_available:
-            print("[PERCEPTION] visión inactiva; worker de cámara no arranca",
+            print("[PERCEPTION] vision inactive; camera worker won't start",
                   flush=True)
             return
-        print("[PERCEPTION] worker de cámara activo", flush=True)
+        print("[PERCEPTION] camera worker active", flush=True)
         # Adaptive cadence: a static scene doesn't need YOLO every few seconds.
         # The period stretches up to 3x base while nothing changes and snaps
         # back to base the moment the label set changes or a person shows up

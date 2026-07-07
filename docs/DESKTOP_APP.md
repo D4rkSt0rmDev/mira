@@ -40,15 +40,15 @@ New panel endpoints added to support this app (in `panel/server.py`):
 
 | Page | What it does |
 |---|---|
-| **Inicio rápido** | The handful of settings that matter most: agent name, your name, persona, language, voice, with a "Probar voz" button. |
-| **Configuración** | The full `config.json` schema as collapsible sections (Identidad, LLM, Bucle cognitivo, Memoria, Visión/cámara, Voz y escucha, TTS, Avatar/interfaz, Herramientas, Música y Spotify, Seguridad) — every leaf value with the right widget (switch, spinner, combo, password field, multi-line list). `safety.allowlist_tools` gets a checkbox list of known tools + a free-text field for anything else. Audio in/out are deliberately **not** here — see Audio. |
-| **Audio** | Lists real Pulse sinks (speakers) and sources (microphones) with human names ("USB PnP Audio Device Analog Stereo", not the raw ALSA id). Picking one sets it as the Pulse default **and** writes it into config.json immediately (no restart needed for Pulse; Mira picks it up on its next restart). Volume slider for the speaker, "Probar altavoz" (real TTS through the panel), "Probar micrófono" (3 s live level meter reading raw PCM via `parec`). |
-| **Servicios** | Start/stop/restart for `mira.service`, `librespot-mira.service`, `mira-panel.service`; read-only status for `ollama.service` (system-level). Live RAM/swap/load/temperature. |
-| **Diagnóstico** | Runs the same doctor checks as the web panel (Ollama + GPU + models, USB audio, YOLO engine, Piper+voice, venv, Spotify token, swap, DNS, numpy) with pass/warn/fail icons and fix hints. |
+| **Quick start** | The handful of settings that matter most: agent name, your name, persona, language, voice, with a "Test voice" button. |
+| **Configuration** | The full `config.json` schema as collapsible sections (Identity, LLM, Cognitive loop, Memory, Vision/camera, Voice and listening, TTS, Avatar/interface, Tools, Music and Spotify, Security) — every leaf value with the right widget (switch, spinner, combo, password field, multi-line list). `safety.allowlist_tools` gets a checkbox list of known tools + a free-text field for anything else. Audio in/out are deliberately **not** here — see Audio. |
+| **Audio** | Lists real Pulse sinks (speakers) and sources (microphones) with human names ("USB PnP Audio Device Analog Stereo", not the raw ALSA id). Picking one sets it as the Pulse default **and** writes it into config.json immediately (no restart needed for Pulse; Mira picks it up on its next restart). Volume slider for the speaker, "Test speaker" (real TTS through the panel), "Test microphone" (3 s live level meter reading raw PCM via `parec`). |
+| **Services** | Start/stop/restart for `mira.service`, `librespot-mira.service`, `mira-panel.service`; read-only status for `ollama.service` (system-level). Live RAM/swap/load/temperature. |
+| **Diagnostics** | Runs the same doctor checks as the web panel (Ollama + GPU + models, USB audio, YOLO engine, Piper+voice, venv, Spotify token, swap, DNS, numpy) with pass/warn/fail icons and fix hints. |
 | **Logs** | Live tail of `mira.log`/`librespot.log` with a text filter, same incremental-offset polling as the web panel. |
 
-Header bar: **Guardar** (writes the in-memory config to disk via the panel),
-**Guardar y reiniciar Mira** (save + restart `mira.service` in one click), and
+Header bar: **Save** (writes the in-memory config to disk via the panel),
+**Save and restart Mira** (save + restart `mira.service` in one click), and
 a refresh icon to reload everything from the panel.
 
 ## Design notes / gotchas
@@ -68,5 +68,5 @@ a refresh icon to reload everything from the panel.
   explicit `show_all()` after constructing the header bar/stack/sidebar, the
   window opens as a blank black rectangle.
 - Config edits live-update an in-memory dict as you type/toggle (mirroring
-  the web panel's approach); **Guardar** POSTs the whole thing, so switching
+  the web panel's approach); **Save** POSTs the whole thing, so switching
   pages before saving never loses changes made on another page.

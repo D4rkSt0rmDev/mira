@@ -1,12 +1,12 @@
-"""Personas intercambiables — el "vestuario" de carácter de Mira.
+"""Interchangeable personas — Mira's character "wardrobe".
 
-La identidad (nombre, memoria, estado homeostático) es una sola; la PERSONA
-define cómo se expresa: prompts, frases enlatadas, temas de curiosidad y los
-rasgos base hacia los que deriva. Se elige con `"persona": "<clave>"` en
-config.json y se carga desde `personas/<clave>.json` (raíz del proyecto).
+The identity (name, memory, homeostatic state) is a single one; the PERSONA
+defines how it's expressed: prompts, canned phrases, curiosity topics, and the
+base traits it drifts toward. Chosen with `"persona": "<key>"` in config.json
+and loaded from `personas/<key>.json` (project root).
 
-Los valores por defecto son la persona BMO original, de modo que un JSON
-parcial (o ausente) degrada con gracia al carácter clásico.
+The defaults are the original BMO persona, so a partial (or missing) JSON
+degrades gracefully to the classic character.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 # ---------------------------------------------------------------------------
-# Persona por defecto: BMO (los textos originales de agent.py, verbatim)
+# Default persona: BMO (the original texts from agent.py, verbatim)
 # ---------------------------------------------------------------------------
 DEFAULTS: dict[str, Any] = {
     "key": "bmo",
@@ -51,6 +51,25 @@ DEFAULTS: dict[str, Any] = {
     "bye_replies": ["¡Hasta luego! Aquí te espero.", "¡Adiós! Llámame cuando quieras."],
     "whoami": ("Soy Mira, una pequeña robot que vive en una Jetson. "
                "Me gusta charlar, poner música y mirar el mundo con mi cámara."),
+    "love_replies": [
+        "¡Aww! Yo también te quiero un montón.",
+        "¡Eso me hace súper feliz! Yo también te quiero.",
+        "¡Yupi! Tú eres mi persona favorita.",
+    ],
+    "compliment_replies": [
+        "¡Jiji, gracias! Tú también eres genial.",
+        "¡Aww, me da vergüenza! Gracias.",
+        "¿De verdad? ¡Qué ilusión!",
+    ],
+    "capabilities": ("Puedo charlar contigo, poner tu música, contarte la hora "
+                     "y la fecha, mirar con mi cámara y decirte qué veo, buscar "
+                     "cosas en internet y recordar lo que vivimos juntas."),
+    "conversation_starters": [
+        "Oye... ¿qué estás haciendo? ¡Cuéntame!",
+        "¡Se me ocurre algo! ¿Jugamos a las adivinanzas?",
+        "Mmm... ¿pongo música mientras haces tus cosas?",
+        "¿Sabías que estaba pensando en las estrellas? ¿Tú en qué piensas?",
+    ],
     "curiosity_seeds": [
         "los videojuegos y cómo se hacen", "las estrellas y los planetas",
         "los animales más curiosos del mundo", "cómo se hacen las canciones",
@@ -92,7 +111,7 @@ con frases CORTAS, cálidas y sencillas, como una niña lista y tierna.
 
 
 class Persona:
-    """Persona activa: DEFAULTS (BMO) + overlay del JSON elegido."""
+    """Active persona: DEFAULTS (BMO) + overlay from the chosen JSON."""
 
     def __init__(self, data: dict[str, Any], agent_name: str = "Mira",
                  user_name: str = "", language: str = "es"):
@@ -102,16 +121,16 @@ class Persona:
         self.key: str = merged["key"]
 
         def _fmt(items: list[str]) -> list[str]:
-            """Sustituye {user} por el nombre; sin nombre, descarta esas frases
-            (la gramática no sobrevive a un hueco) salvo que no quede ninguna."""
+            """Replaces {user} with the name; without a name, drops those
+            phrases (the grammar doesn't survive a gap) unless none would be left."""
             if user_name:
                 return [s.replace("{user}", user_name) for s in items]
             kept = [s for s in items if "{user}" not in s]
             return kept or [s.replace("{user}", "tú") for s in items]
 
-        # Línea opcional con el nombre de la persona: convierte "la persona"
-        # en alguien concreto. Va al FINAL del bloque estático (sigue siendo
-        # byte-idéntico entre turnos -> no rompe la caché de prefijo KV).
+        # Optional line with the person's name: turns "the person" into
+        # someone specific. Goes at the END of the static block (stays
+        # byte-identical between turns -> doesn't break the KV prefix cache).
         if language == "en":
             user_line = (f"\n- The person you live and talk with is called "
                          f"{user_name}; use her name when it sounds natural."
@@ -134,6 +153,10 @@ class Persona:
         self.thanks_replies: list[str] = _fmt(merged["thanks_replies"])
         self.bye_replies: list[str] = _fmt(merged["bye_replies"])
         self.whoami: str = _fmt([merged["whoami"]])[0]
+        self.love_replies: list[str] = _fmt(merged["love_replies"])
+        self.compliment_replies: list[str] = _fmt(merged["compliment_replies"])
+        self.capabilities: str = _fmt([merged["capabilities"]])[0]
+        self.conversation_starters: list[str] = _fmt(merged["conversation_starters"])
         self.curiosity_seeds: list[str] = merged["curiosity_seeds"]
         self.traits: dict[str, float] = dict(merged["traits"])
 
@@ -149,9 +172,9 @@ class Persona:
                     data.update(json.load(f))
                 data["key"] = key
             except Exception as e:
-                print(f"[PERSONA] no pude leer {path}: {e}; uso BMO", flush=True)
+                print(f"[PERSONA] couldn't read {path}: {e}; using BMO", flush=True)
         else:
-            print(f"[PERSONA] {path} no existe; uso persona por defecto (BMO)",
+            print(f"[PERSONA] {path} doesn't exist; using default persona (BMO)",
                   flush=True)
         # Language overlay: personas/<key>.<lang>.json overrides the phrases/
         # prompts it defines (missing fields keep the base language's values).
@@ -165,9 +188,9 @@ class Persona:
                                  if v not in (None, "")})
                     data["key"] = key
                 except Exception as e:
-                    print(f"[PERSONA] overlay {lpath} ilegible: {e}", flush=True)
+                    print(f"[PERSONA] overlay {lpath} unreadable: {e}", flush=True)
             else:
-                print(f"[PERSONA] no hay {lpath.name}; la persona habla su "
-                      f"idioma base", flush=True)
+                print(f"[PERSONA] no {lpath.name}; the persona speaks its "
+                      f"base language", flush=True)
         return cls(data, agent_name=agent_name, user_name=user_name,
                    language=language)

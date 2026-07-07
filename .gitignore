@@ -7,11 +7,14 @@ data/self.json
 logs/*.log
 models/*.engine
 models/*.pt
+models/kokoro/
 piper/
 voices/
 input.wav
 wake_clip.wav
 current_image.jpg
 data/.spotify_cache
+data/librespot-cache/
+config.json.bak
 voices/es/
 .pytest_cache/

@@ -1,5 +1,8 @@
 # Mira 🌟 — Local embodied autonomous agent (Jetson Orin Nano Super)
 
+to do 
+camera view debug
+
 > *Mira*, like the variable star of the same name, changes brightness over
 > time: her **personality emerges and drifts** with experience. Runs 100%
 > local on an NVIDIA Jetson Orin Nano 8GB "Super" (JetPack 6.2 / L4T r36.4).

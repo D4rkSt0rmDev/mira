@@ -1,7 +1,7 @@
-"""Empaquetado y lectura de paquetes .mira (spec §1–§2).
+"""Packing and reading .mira packages (spec §1–§2).
 
-Un `.mira` es un zip con `manifest.json` obligatorio y el resto de componentes
-opcionales. Data + config, nunca código ejecutable.
+A `.mira` is a zip with a mandatory `manifest.json` and the rest of the
+components optional. Data + config, never executable code.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ SCHEMAS_DIR = Path(__file__).parent / "schemas"
 
 
 class PackageError(Exception):
-    """Paquete o carpeta fuente inválidos."""
+    """Invalid package or source folder."""
 
 
 def _load_schema(name: str) -> dict:
@@ -28,22 +28,22 @@ def validate_json(instance, schema_name: str, where: str) -> None:
     errors = sorted(validator.iter_errors(instance), key=lambda e: list(e.path))
     if errors:
         msgs = "; ".join(
-            f"{'/'.join(str(p) for p in e.path) or '(raíz)'}: {e.message}"
+            f"{'/'.join(str(p) for p in e.path) or '(root)'}: {e.message}"
             for e in errors[:6])
-        raise PackageError(f"{where} no cumple el schema: {msgs}")
+        raise PackageError(f"{where} does not satisfy the schema: {msgs}")
 
 
 def _parse_json(data: bytes, where: str) -> dict:
     try:
         return json.loads(data)
     except json.JSONDecodeError as e:
-        raise PackageError(f"{where}: JSON inválido ({e})") from e
+        raise PackageError(f"{where}: invalid JSON ({e})") from e
 
 
 def collect_files(src: Path) -> dict[str, bytes]:
-    """Archivos de la carpeta fuente, como {ruta_relativa_posix: bytes}.
+    """Files from the source folder, as {relative_posix_path: bytes}.
 
-    Excluye ocultos (.*) y los reservados (se regeneran al empaquetar).
+    Excludes hidden files (.*) and reserved ones (regenerated on packing).
     """
     files: dict[str, bytes] = {}
     for p in sorted(src.rglob("*")):
@@ -57,9 +57,9 @@ def collect_files(src: Path) -> dict[str, bytes]:
 
 
 def validate_package_files(files: dict[str, bytes]) -> dict:
-    """Valida manifest (y personality si existe); devuelve el manifest parseado."""
+    """Validates the manifest (and personality if present); returns the parsed manifest."""
     if "manifest.json" not in files:
-        raise PackageError("falta manifest.json (único archivo obligatorio)")
+        raise PackageError("missing manifest.json (the only mandatory file)")
     manifest = _parse_json(files["manifest.json"], "manifest.json")
     validate_json(manifest, "manifest", "manifest.json")
     if "persona/personality.json" in files:
@@ -71,7 +71,7 @@ def validate_package_files(files: dict[str, bytes]) -> dict:
 
 def write_package(path: Path, files: dict[str, bytes],
                   hash_manifest: dict, signature_b64: str | None = None) -> None:
-    """Escribe el zip final (contenido + MANIFEST.sha256 [+ signature.sig])."""
+    """Writes the final zip (content + MANIFEST.sha256 [+ signature.sig])."""
     tmp = path.with_suffix(path.suffix + ".tmp")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
         for name in sorted(files):
@@ -84,10 +84,10 @@ def write_package(path: Path, files: dict[str, bytes],
 
 
 def pack(src: Path, out: Path | None = None) -> Path:
-    """Empaqueta una carpeta en `.mira`, validando schemas y generando hashes."""
+    """Packs a folder into a `.mira`, validating schemas and generating hashes."""
     src = Path(src)
     if not src.is_dir():
-        raise PackageError(f"{src} no es una carpeta")
+        raise PackageError(f"{src} is not a folder")
     files = collect_files(src)
     manifest = validate_package_files(files)
     out = Path(out) if out else Path(f"{manifest['id'].split('.')[-1]}.mira")
@@ -96,23 +96,23 @@ def pack(src: Path, out: Path | None = None) -> Path:
 
 
 def load_files(path: Path) -> dict[str, bytes]:
-    """Todas las entradas del zip (incluidos MANIFEST.sha256 y signature.sig)."""
+    """All zip entries (including MANIFEST.sha256 and signature.sig)."""
     try:
         with zipfile.ZipFile(path) as z:
             return {i.filename: z.read(i) for i in z.infolist() if not i.is_dir()}
     except (zipfile.BadZipFile, FileNotFoundError) as e:
-        raise PackageError(f"{path}: no es un .mira legible ({e})") from e
+        raise PackageError(f"{path}: not a readable .mira ({e})") from e
 
 
 def read_manifest(path: Path) -> dict:
     files = load_files(path)
     if "manifest.json" not in files:
-        raise PackageError(f"{path}: no contiene manifest.json")
+        raise PackageError(f"{path}: does not contain manifest.json")
     return _parse_json(files["manifest.json"], "manifest.json")
 
 
 def info(path: Path) -> dict:
-    """Resumen para `mira info`: manifest + contenido + si viene firmado."""
+    """Summary for `mira info`: manifest + contents + whether it's signed."""
     files = load_files(path)
     manifest = _parse_json(files["manifest.json"], "manifest.json") \
         if "manifest.json" in files else {}

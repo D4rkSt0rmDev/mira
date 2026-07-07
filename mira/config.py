@@ -1,7 +1,7 @@
-"""Carga de configuración y utilidades de rutas.
+"""Configuration loading and path utilities.
 
-Toda ruta relativa se resuelve respecto a la raíz del proyecto (carpeta que
-contiene config.json), de modo que Mira funcione sin importar el cwd.
+Every relative path is resolved against the project root (the folder that
+contains config.json), so Mira works regardless of the cwd.
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-# Raíz del proyecto = carpeta padre del paquete `mira`.
+# Project root = parent folder of the `mira` package.
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_FILE = ROOT / "config.json"
 
@@ -25,7 +25,7 @@ def _deep_update(base: dict, extra: dict) -> dict:
 
 
 class Config:
-    """Wrapper de acceso por punto (`cfg.llm.core_model`) sobre el JSON."""
+    """Dot-access wrapper (`cfg.llm.core_model`) over the JSON."""
 
     def __init__(self, data: dict):
         self._data = data
@@ -59,12 +59,12 @@ def load_config(path: os.PathLike | str | None = None) -> Config:
     # subsystems need it (ASR language, TTS voice pick) so they don't have to
     # know about the root config.
     lang = data.get("language", "es")
-    for section in ("perception", "voice"):
+    for section in ("perception", "voice", "memory", "music"):
         data.setdefault(section, {}).setdefault("language", lang)
     return Config(data)
 
 
 def resolve(rel: str | os.PathLike) -> Path:
-    """Resuelve una ruta relativa contra la raíz del proyecto."""
+    """Resolves a relative path against the project root."""
     p = Path(rel)
     return p if p.is_absolute() else (ROOT / p)

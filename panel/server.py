@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Panel de control web de Mira — control, diagnóstico, logs y configuración.
+"""Mira's web control panel — control, diagnostics, logs, and configuration.
 
-Solo stdlib: sin dependencias, sin venv. Corre como servicio de usuario
-(mira-panel.service) en el puerto 8888, independiente de mira.service.
+stdlib only: no dependencies, no venv. Runs as a user service
+(mira-panel.service) on port 8888, independent of mira.service.
 """
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ BASE = Path(__file__).resolve().parent.parent  # ~/mira
 CONFIG = BASE / "config.json"
 PORT = 8888
 
-# Servicios de usuario que el panel puede controlar. Ollama es de sistema
-# (requiere sudo), así que solo se muestra su estado.
+# User services the panel can control. Ollama is a system service
+# (requires sudo), so only its status is shown.
 USER_SERVICES = ["mira.service", "librespot-mira.service", "mira-panel.service"]
 ACTIONS = ["start", "stop", "restart"]
 LOG_FILES = {"mira": BASE / "logs" / "mira.log",
@@ -34,7 +34,7 @@ def sh(cmd: list[str], timeout: int = 10) -> tuple[int, str]:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         return p.returncode, (p.stdout + p.stderr).strip()
     except FileNotFoundError:
-        return 127, f"comando no encontrado: {cmd[0]}"
+        return 127, f"command not found: {cmd[0]}"
     except subprocess.TimeoutExpired:
         return 124, "timeout"
 
@@ -43,7 +43,7 @@ def load_config() -> dict:
     return json.loads(CONFIG.read_text())
 
 
-# ---------------------------------------------------------------- estado
+# ---------------------------------------------------------------- status
 
 def service_state(name: str, system: bool = False) -> dict:
     scope = [] if system else ["--user"]
@@ -111,83 +111,83 @@ def api_doctor() -> list[dict]:
     cfg = load_config()
     checks = []
 
-    # Ollama + modelos
+    # Ollama + models
     try:
         with urllib.request.urlopen("http://127.0.0.1:11434/api/tags",
                                     timeout=4) as r:
             models = [m["name"] for m in json.load(r).get("models", [])]
-        checks.append(_check("Ollama", True, f"responde; modelos: {', '.join(models)}"))
+        checks.append(_check("Ollama", True, f"responding; models: {', '.join(models)}"))
         for key in ("core_model", "embed_model"):
             want = cfg["llm"].get(key, "")
             have = any(m.startswith(want.split(":")[0]) for m in models)
-            checks.append(_check(f"Modelo {key}", have, want,
+            checks.append(_check(f"Model {key}", have, want,
                                  hint=f"ollama pull {want}" if not have else ""))
     except Exception as e:
-        checks.append(_check("Ollama", False, f"no responde: {e}",
+        checks.append(_check("Ollama", False, f"not responding: {e}",
                              hint="sudo systemctl restart ollama"))
 
-    # Ollama en GPU (gotcha del 2-jul: corría en CPU)
+    # Ollama on GPU (Jul-2 gotcha: it was running on CPU)
     rc, out = sh(["journalctl", "-u", "ollama", "-n", "400", "--no-pager"], 8)
     if rc == 0 and out:
         gpu = "Orin" in out or "CUDA0" in out
-        checks.append(_check("Ollama en GPU", gpu,
-                             "iGPU Orin detectada en el journal" if gpu
-                             else "sin rastro de CUDA0/Orin en el journal reciente",
-                             hint="revisar override igpu.conf y libggml-cuda",
+        checks.append(_check("Ollama on GPU", gpu,
+                             "Orin iGPU detected in the journal" if gpu
+                             else "no trace of CUDA0/Orin in the recent journal",
+                             hint="check the igpu.conf override and libggml-cuda",
                              warn=not gpu))
 
-    # Audio USB
+    # USB audio
     _, sinks = sh(["pactl", "list", "short", "sinks"], 5)
     _, sources = sh(["pactl", "list", "short", "sources"], 5)
     sink = cfg["voice"].get("output_sink", "")
     src = cfg["perception"].get("input_source", "")
-    checks.append(_check("Altavoz USB (sink)", sink in sinks, sink or "sin configurar",
-                         hint="¿dongle USB conectado? pactl list short sinks"))
-    checks.append(_check("Micrófono USB (source)", src in sources, src or "sin configurar",
-                         hint="¿dongle USB conectado? pactl list short sources"))
+    checks.append(_check("USB speaker (sink)", sink in sinks, sink or "not configured",
+                         hint="is the USB dongle plugged in? pactl list short sinks"))
+    checks.append(_check("USB microphone (source)", src in sources, src or "not configured",
+                         hint="is the USB dongle plugged in? pactl list short sources"))
 
-    # YOLO engine, voz Piper, venv, token Spotify
+    # YOLO engine, Piper voice, venv, Spotify token
     eng = BASE / cfg["perception"].get("yolo_engine", "models/yolo11n.engine")
     checks.append(_check("YOLO TensorRT engine", eng.exists(), str(eng),
                          hint="python scripts/export_yolo.py"))
     piper = BASE / cfg["voice"].get("piper_bin", "piper/piper")
     voice = BASE / cfg["voice"].get("voice_model", "")
-    checks.append(_check("Piper + voz", piper.exists() and voice.exists(),
+    checks.append(_check("Piper + voice", piper.exists() and voice.exists(),
                          f"{piper.name}, {voice.name}"))
     checks.append(_check("venv", (BASE / "venv/bin/python").exists(),
                          "venv/bin/python", hint="./setup.sh"))
     tok = BASE / "data/.spotify_cache"
-    checks.append(_check("Token Spotify", tok.exists(), str(tok),
+    checks.append(_check("Spotify token", tok.exists(), str(tok),
                          hint="python scripts/spotify_login.py"))
 
-    # Swap persistente (gotcha del 2-jul: se perdía al reiniciar)
+    # Persistent swap (Jul-2 gotcha: it was lost on reboot)
     m = meminfo()
     swap_gb = m["SwapTotal"] / 1048576
-    checks.append(_check("Swap", swap_gb >= 8, f"{swap_gb:.1f} GB en total",
-                         hint="revisar /swapfile en /etc/fstab",
+    checks.append(_check("Swap", swap_gb >= 8, f"{swap_gb:.1f} GB total",
+                         hint="check /swapfile in /etc/fstab",
                          warn=swap_gb < 8))
     avail_gb = m["MemAvailable"] / 1048576
-    checks.append(_check("RAM disponible", avail_gb >= 1.0, f"{avail_gb:.1f} GB libres",
-                         hint="cerrar apps o bajar a modelo 1b", warn=avail_gb < 1.0))
+    checks.append(_check("Available RAM", avail_gb >= 1.0, f"{avail_gb:.1f} GB free",
+                         hint="close apps or downgrade to the 1b model", warn=avail_gb < 1.0))
 
-    # DNS (gotcha: el DNS del router tumbaba librespot)
+    # DNS (gotcha: the router's DNS was taking librespot down)
     try:
         socket.setdefaulttimeout(4)
         socket.gethostbyname("open.spotify.com")
-        checks.append(_check("DNS", True, "open.spotify.com resuelve"))
+        checks.append(_check("DNS", True, "open.spotify.com resolves"))
     except Exception as e:
-        checks.append(_check("DNS", False, f"no resuelve: {e}",
-                             hint="revisar DNS fijo de la WiFi CLARO_DIAZ"))
+        checks.append(_check("DNS", False, f"doesn't resolve: {e}",
+                             hint="check the fixed DNS on the CLARO_DIAZ WiFi"))
     finally:
         socket.setdefaulttimeout(None)
 
-    # numpy 1.26.x en el venv (numpy 2 rompe cv2/TensorRT)
+    # numpy 1.26.x in the venv (numpy 2 breaks cv2/TensorRT)
     vpy = BASE / "venv/bin/python"
     if vpy.exists():
         rc, out = sh([str(vpy), "-c", "import numpy; print(numpy.__version__)"], 20)
         ok = rc == 0 and out.startswith("1.26")
         checks.append(_check("numpy 1.26.x (venv)", ok, out.splitlines()[-1] if out else "?",
-                             hint="pip install numpy==1.26.4 (2.x rompe cv2/TensorRT)"))
+                             hint="pip install numpy==1.26.4 (2.x breaks cv2/TensorRT)"))
 
     return checks
 
@@ -201,7 +201,7 @@ def api_logs(q: dict) -> dict:
         return {"offset": 0, "data": "", "missing": True}
     size = path.stat().st_size
     offset = int(q.get("offset", ["-1"])[0])
-    if offset < 0 or offset > size:  # primera carga o log rotado: últimos 64 KB
+    if offset < 0 or offset > size:  # first load or rotated log: last 64 KB
         offset = max(0, size - 65536)
     with open(path, "rb") as f:
         f.seek(offset)
@@ -257,7 +257,7 @@ def api_audio_select(kind: str, name: str) -> dict:
     """Sets a device as the Pulse default AND writes it into config.json,
     so Mira (voice.output_sink / perception.input_source) picks it up too."""
     if kind not in ("sink", "source") or not name:
-        return {"ok": False, "msg": "parámetros inválidos"}
+        return {"ok": False, "msg": "invalid parameters"}
     rc, out = sh(["pactl", f"set-default-{kind}", name], 6)
     if rc != 0:
         return {"ok": False, "msg": out}
@@ -267,13 +267,13 @@ def api_audio_select(kind: str, name: str) -> dict:
     else:
         cfg.setdefault("perception", {})["input_source"] = name
     save_config(cfg)
-    return {"ok": True, "msg": f"{kind} por defecto → {name} "
-                              "(guardado; reinicia Mira para aplicar)"}
+    return {"ok": True, "msg": f"default {kind} → {name} "
+                              "(saved; restart Mira to apply)"}
 
 
 def api_audio_volume(kind: str, name: str, volume: int) -> dict:
     if kind not in ("sink", "source") or not name:
-        return {"ok": False, "msg": "parámetros inválidos"}
+        return {"ok": False, "msg": "invalid parameters"}
     volume = max(0, min(150, int(volume)))
     rc, out = sh(["pactl", f"set-{kind}-volume", name, f"{volume}%"], 6)
     if rc != 0:
@@ -282,7 +282,7 @@ def api_audio_volume(kind: str, name: str, volume: int) -> dict:
         cfg = load_config()
         cfg.setdefault("voice", {})["tts_volume"] = volume
         save_config(cfg)
-    return {"ok": True, "msg": f"volumen {kind} → {volume}%"}
+    return {"ok": True, "msg": f"{kind} volume → {volume}%"}
 
 
 def api_meta() -> dict:
@@ -293,18 +293,18 @@ def api_meta() -> dict:
 
 
 def save_config(new_cfg: dict) -> None:
-    json.dumps(new_cfg)  # valida que sea serializable
+    json.dumps(new_cfg)  # validates that it's serializable
     shutil.copy2(CONFIG, CONFIG.with_suffix(".json.bak"))
     tmp = CONFIG.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(new_cfg, indent=2, ensure_ascii=False) + "\n")
     tmp.rename(CONFIG)
 
 
-# ---------------------------------------------------------------- acciones
+# ---------------------------------------------------------------- actions
 
 def api_service_action(name: str, action: str) -> dict:
     if name not in USER_SERVICES or action not in ACTIONS:
-        return {"ok": False, "msg": "servicio o acción no permitidos"}
+        return {"ok": False, "msg": "service or action not allowed"}
     rc, out = sh(["systemctl", "--user", action, name], 30)
     return {"ok": rc == 0, "msg": out or f"{action} {name}: ok"}
 
@@ -316,7 +316,7 @@ def api_speak(text: str) -> dict:
     sink = cfg["voice"].get("output_sink", "")
     vol = int(cfg["voice"].get("tts_volume", 78) * 65536 / 100)
     if not (piper.exists() and voice.exists()):
-        return {"ok": False, "msg": "piper o modelo de voz no encontrados"}
+        return {"ok": False, "msg": "piper or voice model not found"}
     wav = Path("/tmp/mira-panel-tts.wav")
     p = subprocess.run([str(piper), "-m", str(voice), "-f", str(wav)],
                        input=text, text=True, capture_output=True, timeout=30)
@@ -326,7 +326,7 @@ def api_speak(text: str) -> dict:
     if sink:
         cmd[1:1] = [f"--device={sink}"]
     rc, out = sh(cmd, 30)
-    return {"ok": rc == 0, "msg": out or "reproducido"}
+    return {"ok": rc == 0, "msg": out or "played"}
 
 
 # ---------------------------------------------------------------- HTTP
@@ -363,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/audio":
                 self._json(api_audio())
             else:
-                self._json({"error": "no existe"}, 404)
+                self._json({"error": "not found"}, 404)
         except Exception as e:
             self._json({"error": str(e)}, 500)
 
@@ -378,8 +378,8 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/config":
                 save_config(body)
                 self._json({"ok": True,
-                            "msg": "guardado (backup en config.json.bak); "
-                                   "reinicia Mira para aplicar"})
+                            "msg": "saved (backup at config.json.bak); "
+                                   "restart Mira to apply"})
             elif url.path == "/api/speak":
                 self._json(api_speak(str(body.get("text", "Hola, soy Mira."))[:400]))
             elif url.path == "/api/audio_select":
@@ -388,11 +388,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(api_audio_volume(body.get("kind", ""), body.get("name", ""),
                                             body.get("volume", 78)))
             else:
-                self._json({"error": "no existe"}, 404)
+                self._json({"error": "not found"}, 404)
         except Exception as e:
             self._json({"ok": False, "error": str(e)}, 500)
 
-    def log_message(self, fmt, *args):  # silenciar accesos; errores van a stderr
+    def log_message(self, fmt, *args):  # silence access logs; errors go to stderr
         pass
 
 

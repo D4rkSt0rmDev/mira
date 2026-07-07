@@ -1,18 +1,18 @@
-"""Planificador HTN (Hierarchical Task Network) — blueprint §2.2.
+"""HTN (Hierarchical Task Network) planner — blueprint §2.2.
 
-La autonomía requiere descomponer objetivos abstractos en acciones primitivas
-ejecutables. Aquí:
+Autonomy requires decomposing abstract goals into executable primitive
+actions. Here:
 
-  - OPERADORES (primitivas): mapean 1:1 a las tools de §4. Durante la planificación
-    solo modelan precondición/efecto sobre un estado simbólico; la ejecución real
-    ocurre después, vía ToolBox.
-  - MÉTODOS: descomponen una tarea compuesta en subtareas, con precondiciones.
-  - FALLBACK NEURO-SIMBÓLICO: si ningún método simbólico encaja, el LLM propone
-    una descomposición restringida al conjunto de operadores disponibles, que se
-    valida simbólicamente antes de ejecutar (rechaza operadores inexistentes).
+  - OPERATORS (primitives): map 1:1 to the tools from §4. During planning they
+    only model precondition/effect over a symbolic state; the real execution
+    happens afterward, via ToolBox.
+  - METHODS: decompose a compound task into subtasks, with preconditions.
+  - NEURO-SYMBOLIC FALLBACK: if no symbolic method fits, the LLM proposes a
+    decomposition restricted to the set of available operators, which is
+    validated symbolically before execution (rejects nonexistent operators).
 
-Es un HTN al estilo GTPyhop (Dana Nau), autocontenido para el embebido. `gtpyhop`
-está disponible como backend alternativo si se prefiere el planificador canónico.
+It's a GTPyhop-style HTN (Dana Nau), self-contained for embedded use. `gtpyhop`
+is available as an alternative backend if the canonical planner is preferred.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 try:
-    import gtpyhop  # backend HTN de referencia (opcional)
+    import gtpyhop  # reference HTN backend (optional)
     HAS_GTPYHOP = True
 except Exception:
     HAS_GTPYHOP = False
@@ -29,9 +29,9 @@ except Exception:
 
 @dataclass
 class Op:
-    """Operador primitivo = una tool ejecutable."""
+    """Primitive operator = an executable tool."""
     name: str
-    tool: str                                   # nombre de la tool en ToolBox
+    tool: str                                   # tool name in ToolBox
     precond: Callable[[dict, dict], bool] = lambda s, a: True
     effect: Callable[[dict, dict], None] = lambda s, a: None
     arg_keys: list[str] = field(default_factory=list)
@@ -41,12 +41,13 @@ class Planner:
     def __init__(self, llm, toolbox):
         self.llm = llm
         self.tools = toolbox
+        self.lang = getattr(toolbox, "lang", "es")
         self.ops: dict[str, Op] = {}
         self.methods: dict[str, list[Callable[[dict, dict], Any]]] = {}
         self._build_domain()
 
     # ------------------------------------------------------------------
-    # Dominio: operadores y métodos de Mira
+    # Domain: Mira's operators and methods
     # ------------------------------------------------------------------
     def _build_domain(self) -> None:
         def eff_observed(s, a): s["observed"] = True
@@ -64,7 +65,7 @@ class Planner:
         self._declare_op(Op("op_speak", "speak", arg_keys=["text"]))
         self._declare_op(Op("op_wait", "wait", arg_keys=["seconds"]))
 
-        # Métodos (descomposición de objetivos abstractos)
+        # Methods (decomposition of abstract goals)
         self._declare_method("learn_about_world", self._m_learn_about_world)
         self._declare_method("research_topic", self._m_research_topic)
         self._declare_method("observe_environment", self._m_observe_environment)
@@ -77,9 +78,11 @@ class Planner:
     def _declare_method(self, task: str, fn: Callable) -> None:
         self.methods.setdefault(task, []).append(fn)
 
-    # --- Métodos concretos ---
+    # --- Concrete methods ---
     def _m_learn_about_world(self, s, a):
-        topic = s.get("topic") or "algo nuevo del mundo"
+        default_topic = "something new about the world" if self.lang == "en" \
+            else "algo nuevo del mundo"
+        topic = s.get("topic") or default_topic
         return [("observe_environment", {}),
                 ("research_topic", {"topic": topic}),
                 ("rest_consolidate", {})] if s.get("energy", 1.0) < 0.3 else \
@@ -88,8 +91,10 @@ class Planner:
                 ("op_reflect", {})]
 
     def _m_research_topic(self, s, a):
-        topic = a.get("topic") or s.get("topic") or "curiosidades"
-        return [("op_search", {"query": f"introducción a {topic}"}),
+        default_topic = "interesting facts" if self.lang == "en" else "curiosidades"
+        topic = a.get("topic") or s.get("topic") or default_topic
+        query = f"introduction to {topic}" if self.lang == "en" else f"introducción a {topic}"
+        return [("op_search", {"query": query}),
                 ("op_store", {"text": "__last_observation__", "salience": 0.6,
                               "kind": "fact"})]
 
@@ -97,13 +102,14 @@ class Planner:
         return [("op_detect", {})]
 
     def _m_converse(self, s, a):
-        return [("op_query_mem", {"query": s.get("topic", "la persona presente")})]
+        default_entity = "the person present" if self.lang == "en" else "la persona presente"
+        return [("op_query_mem", {"query": s.get("topic", default_entity)})]
 
     def _m_rest_consolidate(self, s, a):
         return [("op_reflect", {})]
 
     # ------------------------------------------------------------------
-    # Planificación (descomposición recursiva)
+    # Planning (recursive decomposition)
     # ------------------------------------------------------------------
     def find_plan(self, sym_state: dict, tasks: list[tuple]) -> list[tuple] | None:
         plan: list[tuple] = []
@@ -120,7 +126,7 @@ class Planner:
         head, *rest = tasks
         name, args = head if isinstance(head, tuple) else (head, {})
 
-        # ¿Es un operador primitivo?
+        # Is it a primitive operator?
         if name in self.ops:
             op = self.ops[name]
             if not op.precond(state, args):
@@ -133,7 +139,7 @@ class Planner:
             plan.pop()
             return False
 
-        # ¿Es una tarea compuesta con métodos?
+        # Is it a compound task with methods?
         if name in self.methods:
             for method in self.methods[name]:
                 sub = method(state, args)
@@ -144,11 +150,11 @@ class Planner:
                     return True
             return False
 
-        # Tarea desconocida.
+        # Unknown task.
         return False
 
     # ------------------------------------------------------------------
-    # Fallback neuro-simbólico: el LLM propone, el sistema valida
+    # Neuro-symbolic fallback: the LLM proposes, the system validates
     # ------------------------------------------------------------------
     def llm_decompose(self, goal: str, sym_state: dict) -> list[tuple] | None:
         if not self.llm.available:
@@ -157,20 +163,29 @@ class Planner:
             f"- {op.name}(args={op.arg_keys}) -> tool {op.tool}"
             for op in self.ops.values()
         )
-        system = (
-            "Eres el planificador simbólico de Mira. Descompón el objetivo en una "
-            "secuencia CORTA de operadores primitivos EXISTENTES. Responde SOLO con "
-            "un array JSON de pasos: [{\"op\": <nombre>, \"args\": {...}}]. "
-            "No inventes operadores fuera del catálogo.\n\nCATÁLOGO:\n" + op_catalog
-        )
-        prompt = f"OBJETIVO: {goal}\nESTADO: {_short_state(sym_state)}"
+        if self.lang == "en":
+            system = (
+                "You are Mira's symbolic planner. Break the goal down into a SHORT "
+                "sequence of EXISTING primitive operators. Reply ONLY with a JSON "
+                "array of steps: [{\"op\": <name>, \"args\": {...}}]. "
+                "Don't invent operators outside the catalog.\n\nCATALOG:\n" + op_catalog
+            )
+            prompt = f"GOAL: {goal}\nSTATE: {_short_state(sym_state)}"
+        else:
+            system = (
+                "Eres el planificador simbólico de Mira. Descompón el objetivo en una "
+                "secuencia CORTA de operadores primitivos EXISTENTES. Responde SOLO con "
+                "un array JSON de pasos: [{\"op\": <nombre>, \"args\": {...}}]. "
+                "No inventes operadores fuera del catálogo.\n\nCATÁLOGO:\n" + op_catalog
+            )
+            prompt = f"OBJETIVO: {goal}\nESTADO: {_short_state(sym_state)}"
         proposal = self.llm.propose_json(prompt, system)
         if not isinstance(proposal, list):
             return None
         return self.validate(proposal)
 
     def validate(self, proposal: list) -> list[tuple] | None:
-        """Rechaza operadores inexistentes; devuelve pasos válidos."""
+        """Rejects nonexistent operators; returns the valid steps."""
         plan: list[tuple] = []
         for step in proposal:
             if not isinstance(step, dict):
@@ -182,21 +197,21 @@ class Planner:
         return plan or None
 
     # ------------------------------------------------------------------
-    # API de alto nivel
+    # High-level API
     # ------------------------------------------------------------------
     def plan_goal(self, sym_state: dict, goal: str) -> list[tuple]:
-        """HTN simbólico primero; si nada encaja, descomposición por LLM validada."""
+        """Symbolic HTN first; if nothing fits, validated LLM decomposition."""
         if goal in self.methods:
             plan = self.find_plan(sym_state, [(goal, {})])
             if plan:
                 return plan
-        # Ningún método simbólico -> neuro-simbólico
+        # No symbolic method fits -> neuro-symbolic
         plan = self.llm_decompose(goal, sym_state)
         if plan:
-            print(f"[HTN] descomposición por LLM para '{goal}': "
+            print(f"[HTN] LLM decomposition for '{goal}': "
                   f"{[p[0] for p in plan]}", flush=True)
             return plan
-        # Último recurso seguro: observar el entorno.
+        # Safe last resort: observe the environment.
         return [("op_detect", {})]
 
 

@@ -1,9 +1,9 @@
-"""Capa neuronal: cliente Ollama (chat, tool-calling, embeddings, resumen).
+"""Neural layer: Ollama client (chat, tool-calling, embeddings, summarization).
 
-Núcleo = llama3.2:3b Q4 (tool-calling nativo). Embeddings = nomic-embed-text.
-Todo local vía el servidor Ollama. Diseñado para degradar con elegancia: si el
-servidor no responde, los métodos devuelven valores neutros en vez de romper el
-bucle del agente.
+Core = llama3.2:3b Q4 (native tool-calling). Embeddings = nomic-embed-text.
+Everything local via the Ollama server. Designed to degrade gracefully: if the
+server doesn't respond, the methods return neutral values instead of breaking
+the agent's loop.
 """
 from __future__ import annotations
 
@@ -54,9 +54,9 @@ class LLM:
             return False
 
     def warm_up(self, model: str | None = None) -> bool:
-        """Carga el modelo Y ejecuta una inferencia mínima: el prompt vacío solo
-        cargaba pesos, y la PRIMERA inferencia real pagaba ~5-8s de warm-up de
-        kernels CUDA en la Jetson. Generar 1 token aquí lo paga por adelantado."""
+        """Loads the model AND runs a minimal inference: an empty prompt only
+        loaded weights, and the FIRST real inference used to pay ~5-8s of CUDA
+        kernel warm-up on the Jetson. Generating 1 token here pays that cost upfront."""
         if self._client is None:
             return False
         model = model or self.core
@@ -66,11 +66,11 @@ class LLM:
                                   keep_alive=self.keep_alive)
             return True
         except Exception as e:
-            print(f"[LLM] warm_up falló ({model}): {e}", flush=True)
+            print(f"[LLM] warm_up failed ({model}): {e}", flush=True)
             return False
 
     def unload(self, model: str | None = None) -> None:
-        """Descarga explícita (model manager / anti-fragmentación IOVA §1.4)."""
+        """Explicit unload (model manager / IOVA anti-fragmentation §1.4)."""
         if self._client is None:
             return
         model = model or self.core
@@ -89,7 +89,7 @@ class LLM:
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> dict:
-        """Devuelve el `message` dict de Ollama (con posible `tool_calls`)."""
+        """Returns Ollama's `message` dict (possibly with `tool_calls`)."""
         if self._client is None:
             return {"role": "assistant", "content": ""}
         model = model or self.core
@@ -114,10 +114,10 @@ class LLM:
                         model: str | None = None,
                         temperature: float | None = None,
                         max_tokens: int | None = None):
-        """Genera texto en streaming (trozos según llegan de Ollama).
+        """Generates text in streaming mode (chunks as they arrive from Ollama).
 
-        Permite hablar la primera frase mientras el resto aún se genera:
-        la latencia percibida pasa de "toda la respuesta" a "primera frase".
+        Lets it speak the first sentence while the rest is still generating:
+        perceived latency goes from "the whole response" to "the first sentence".
         """
         if self._client is None:
             return
@@ -155,7 +155,7 @@ class LLM:
 
     # ------------------------------------------------------------------
     def embed(self, text: str) -> np.ndarray:
-        """Embedding semántico. Fallback determinista si no hay servidor."""
+        """Semantic embedding. Deterministic fallback if there's no server."""
         if self._client is not None and text.strip():
             try:
                 r = self._client.embeddings(model=self.embed_model, prompt=text)
@@ -169,7 +169,7 @@ class LLM:
         return self._hash_embed(text)
 
     def _hash_embed(self, text: str, dim: int | None = None) -> np.ndarray:
-        """Embedding de reserva por bolsa-de-hashes (mantiene RAG operativo)."""
+        """Fallback bag-of-hashes embedding (keeps RAG operational)."""
         dim = dim or self._embed_dim or 256
         vec = np.zeros(dim, dtype=np.float32)
         for tok in text.lower().split():
@@ -180,13 +180,13 @@ class LLM:
 
     # ------------------------------------------------------------------
     def propose_json(self, prompt: str, system: str, model: str | None = None) -> Any:
-        """Pide una respuesta JSON y la parsea con tolerancia."""
+        """Asks for a JSON response and parses it leniently."""
         raw = self.generate(prompt, system=system, model=model, temperature=0.2)
         return extract_json(raw)
 
 
 def extract_json(text: str) -> Any:
-    """Extrae el primer objeto/array JSON de un texto de LLM."""
+    """Extracts the first JSON object/array from an LLM text."""
     if not text:
         return None
     start_chars = {"{": "}", "[": "]"}

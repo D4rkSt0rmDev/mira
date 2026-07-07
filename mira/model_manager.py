@@ -1,8 +1,8 @@
-"""Gestor de modelos — evita la fragmentación IOVA de CUDA (blueprint §1.4, §6.2).
+"""Model manager — avoids CUDA IOVA fragmentation (blueprint §1.4, §6.2).
 
-En 8 GB unificados no caben residentes a la vez el LLM núcleo + un VLM. Este
-gestor mantiene el núcleo residente y hace *swap* explícito al modelo de visión
-bajo demanda, con descarga previa para no fragmentar el espacio de direcciones.
+On 8 GB unified memory, the core LLM + a VLM don't both fit resident at once.
+This manager keeps the core resident and does an explicit *swap* to the vision
+model on demand, unloading beforehand so the address space doesn't fragment.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ class ModelManager:
             self.resident = "core"
 
     def ensure_vision(self) -> None:
-        """Descarga el núcleo y carga el VLM (uso puntual)."""
+        """Unloads the core and loads the VLM (one-off use)."""
         vmodel = self.llm.cfg.get("vision_model", "moondream")
         if self.resident == "core":
             self.llm.unload(self.llm.core)

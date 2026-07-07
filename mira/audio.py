@@ -1,11 +1,11 @@
-"""Audio: escuchar (ASR) y hablar (TTS) — blueprint §4.2.
+"""Audio: listening (ASR) and speaking (TTS) — blueprint §4.2.
 
-  - TTS : Piper (binario local, baja latencia) -> le da voz a Mira.
-  - ASR : faster-whisper (CTranslate2/GPU) si está; si no, whisper.cpp; si no, off.
-  - Wake word: openwakeword (onnx) opcional.
+  - TTS : Piper (local binary, low latency) -> gives Mira her voice.
+  - ASR : faster-whisper (CTranslate2/GPU) if available; else whisper.cpp; else off.
+  - Wake word: openwakeword (onnx), optional.
 
-Todo degrada con elegancia: sin micrófono/altavoz, `Voice.say()` imprime y `Ear`
-queda inactivo, pero el agente sigue su bucle autónomo.
+Everything degrades gracefully: without a mic/speaker, `Voice.say()` just prints
+and `Ear` stays inactive, but the agent keeps running its autonomous loop.
 """
 from __future__ import annotations
 
@@ -33,11 +33,11 @@ except Exception:
 
 
 class Voice:
-    """Síntesis de voz con Piper. Reproduce por PulseAudio hacia un sink concreto
-    (por defecto el USB PnP Audio Device); con fallback a sounddevice y a texto.
+    """Speech synthesis with Piper. Plays through PulseAudio to a specific sink
+    (the USB PnP Audio Device by default); falls back to sounddevice and to text.
 
-    En Jetson desktop, PulseAudio/PipeWire poseen las tarjetas ALSA, así que el
-    acceso hw directo da "resource busy". Por eso enrutamos por `paplay`.
+    On Jetson desktop, PulseAudio/PipeWire own the ALSA cards, so direct hw
+    access gives "resource busy". That's why we route through `paplay`.
     """
 
     def __init__(self, cfg):
@@ -49,6 +49,10 @@ class Voice:
         # (e.g. voice_model_en) wins if configured; otherwise the usual voice
         # speaks whatever language the text comes in.
         self.lang = cfg.get("language", "es")
+        # Per-language engine: "piper" (default, used for es) or "kokoro"
+        # (higher quality/variety, English-only for now — see kokoro_voice).
+        self.engine = ((cfg.get(f"tts_engine_{self.lang}") if self.lang != "es"
+                        else None) or cfg.get("tts_engine", "piper"))
         model_cfg = (cfg.get(f"voice_model_{self.lang}") if self.lang != "es"
                      else None) or cfg.get("voice_model", "")
         model = resolve(model_cfg)
@@ -56,31 +60,57 @@ class Voice:
         self.model = model if Path(model).exists() else (
             fallback if Path(fallback).exists() else None)
         self.rate = cfg.get("piper_rate", 22050)
-        # >1.0 = más lento, <1.0 = más rápido (lo fija voice.json de un paquete
-        # .mira vía la política; 0/None = velocidad por defecto del modelo).
+        # >1.0 = slower, <1.0 = faster (set by a .mira package's voice.json via
+        # the policy; 0/None = the model's default speed).
         self.length_scale = float(cfg.get("length_scale", 0) or 0)
-        self.tts_volume = int(cfg.get("tts_volume", 100))  # 0-100, vol de su voz
-        # Sink de PulseAudio para la salida (None -> sink por defecto).
+        self.tts_volume = int(cfg.get("tts_volume", 100))  # 0-100, her voice volume
+        # PulseAudio sink for output (None -> default sink).
         self.sink = cfg.get("output_sink", None) or None
-        # Sincronía del lip-sync: paplay reproduce con este buffer (ms) y la
-        # emisión del RMS al avatar se retrasa lo mismo — la boca se mueve
-        # cuando el sonido SALE del altavoz, no cuando se escribe al buffer.
+        # Lip-sync timing: paplay plays with this buffer (ms) and the RMS
+        # emission to the avatar is delayed by the same amount — the mouth
+        # moves when the sound COMES OUT of the speaker, not when it's written
+        # to the buffer.
         self.mouth_delay_ms = int(cfg.get("avatar_mouth_delay_ms", 120))
-        # Se activa mientras Mira habla, para que el oído no capte su propia voz.
+        # Set while Mira is speaking, so the ear doesn't pick up her own voice.
         self.speaking = threading.Event()
         self._lock = threading.Lock()
         self._paplay = shutil.which("paplay")
         os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-        have_piper = Path(self.piper_bin).exists() and self.model is not None
-        self.ok = self.enabled and have_piper and (
+        self._kokoro = None
+        if self.engine == "kokoro":
+            # model_cfg here is a Kokoro voice NAME (e.g. "af_bella"), not a
+            # file path — Kokoro's voices are embeddings inside one shared
+            # model, unlike Piper's one-file-per-voice models.
+            self.kokoro_voice = model_cfg or "af_bella"
+            self.kokoro_speed = float(cfg.get("kokoro_speed", 1.0) or 1.0)
+            have_tts = self._init_kokoro(cfg, resolve)
+        else:
+            have_tts = Path(self.piper_bin).exists() and self.model is not None
+        self.ok = self.enabled and have_tts and (
             self._paplay is not None or sd is not None)
         if self.enabled and not self.ok:
-            print("[VOICE] Piper/salida no disponibles; voz en modo texto",
+            print(f"[VOICE] {self.engine}/output not available; voice in text mode",
                   flush=True)
         elif self.ok:
-            via = f"paplay->{self.sink or 'sink por defecto'}" if self._paplay \
+            via = f"paplay->{self.sink or 'default sink'}" if self._paplay \
                 else "sounddevice"
-            print(f"[VOICE] TTS activo ({via})", flush=True)
+            print(f"[VOICE] TTS active, {self.engine} ({via})", flush=True)
+
+    def _init_kokoro(self, cfg, resolve) -> bool:
+        """Lazily loads the Kokoro-82M ONNX model (heavier + slower than
+        Piper: whole-utterance synthesis, no streaming, ~10s to load the
+        model once and a couple seconds per reply on this CPU)."""
+        model_path = resolve(cfg.get("kokoro_model", "models/kokoro/kokoro-v1.0.onnx"))
+        voices_path = resolve(cfg.get("kokoro_voices", "models/kokoro/voices-v1.0.bin"))
+        if not (Path(model_path).exists() and Path(voices_path).exists()):
+            return False
+        try:
+            from kokoro_onnx import Kokoro
+            self._kokoro = Kokoro(model_path, voices_path)
+            return True
+        except Exception as e:
+            print(f"[VOICE] Kokoro load failed: {e}", flush=True)
+            return False
 
     def say(self, text: str) -> None:
         text = _clean(text)
@@ -89,12 +119,14 @@ class Voice:
         with self._lock:
             self.speaking.set()
             try:
-                if self._paplay is not None:
+                if self.engine == "kokoro":
+                    self._say_kokoro(text)
+                elif self._paplay is not None:
                     self._say_paplay(text)
                 else:
                     self._say_sounddevice(text)
             finally:
-                # Pequeño colchón para que no se autoescuche la cola del audio.
+                # Small cushion so it doesn't hear the tail of its own audio.
                 import time as _t
                 _t.sleep(0.3)
                 self.speaking.clear()
@@ -106,12 +138,12 @@ class Voice:
         return cmd
 
     def _say_paplay(self, text: str) -> None:
-        """Piper (raw) -> [bomba de chunks + RMS para el avatar] -> paplay.
+        """Piper (raw) -> [chunk pump + RMS for the avatar] -> paplay.
 
-        En vez de conectar piper y paplay directamente, Python bombea el PCM
-        en trozos de 40 ms y calcula la energía (RMS) de cada uno: eso alimenta
-        el lip-sync del avatar VRM en tiempo real. Si el avatar no corre, los
-        datagramas UDP se pierden gratis.
+        Instead of connecting piper and paplay directly, Python pumps the PCM
+        in 40 ms chunks and computes the energy (RMS) of each one: that feeds
+        the VRM avatar's real-time lip-sync. If the avatar isn't running, the
+        UDP datagrams are dropped for free.
         """
         from .avatar_client import avatar
         piper = None
@@ -121,8 +153,8 @@ class Voice:
                 self._piper_cmd(),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL)
-            # Buffer PEQUEÑO y conocido: sin --latency-msec PulseAudio puede
-            # bufferear ~2 s → la boca iba muy adelantada a la voz.
+            # SMALL, known buffer: without --latency-msec PulseAudio can buffer
+            # ~2 s → the mouth would run way ahead of the voice.
             latency = max(60, self.mouth_delay_ms)
             cmd = [self._paplay, "--raw", f"--rate={self.rate}",
                    "--format=s16le", "--channels=1",
@@ -136,9 +168,9 @@ class Voice:
             piper.stdin.write(text.encode() + b"\n")
             piper.stdin.close()
             avatar.speak("start", text)
-            chunk_bytes = int(self.rate * 2 * 0.04)      # 40 ms de s16le mono
-            # el RMS del chunk que se ESCRIBE ahora sonará dentro de ~latency:
-            # se encola y se emite con ese retraso (boca sincronizada al oído)
+            chunk_bytes = int(self.rate * 2 * 0.04)      # 40 ms of s16le mono
+            # the RMS of the chunk WRITTEN now will actually sound in ~latency:
+            # it's queued and emitted with that delay (mouth synced to the ear)
             delay_chunks = max(0, latency // 40)
             fifo: deque[float] = deque()
             while True:
@@ -149,20 +181,20 @@ class Voice:
                 pcm = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
                 if pcm.size:
                     rms = float(np.sqrt(np.mean(pcm * pcm))) / 32768.0
-                    # Piper saca la voz casi a plena escala: normalizar contra
-                    # ~0.28 de RMS deja las vocales en 0.7-1.0 y matiza el resto.
+                    # Piper outputs the voice at nearly full scale: normalizing
+                    # against ~0.28 RMS puts vowels at 0.7-1.0 and shades the rest.
                     fifo.append(min(1.0, (rms / 0.28) ** 0.75))
                 if len(fifo) > delay_chunks:
                     avatar.mouth(fifo.popleft())
             play.stdin.close()
-            # lo que queda en el buffer aún está sonando: vaciar la cola al
-            # ritmo real para que la boca acompañe hasta la última sílaba
+            # what's left in the buffer is still playing: drain the queue at
+            # the real rate so the mouth follows through to the last syllable
             while fifo:
                 avatar.mouth(fifo.popleft())
                 time.sleep(0.04)
             play.wait()
         except Exception as e:
-            print(f"[VOICE] error TTS (paplay): {e}", flush=True)
+            print(f"[VOICE] TTS error (paplay): {e}", flush=True)
         finally:
             avatar.speak("end")
             for p in (play, piper):
@@ -172,8 +204,68 @@ class Voice:
                 except Exception:
                     pass
 
+    def _say_kokoro(self, text: str) -> None:
+        """Kokoro (in-process ONNX) -> [chunk pump + RMS for the avatar] -> paplay.
+
+        Unlike Piper's raw pipe, Kokoro synthesizes the whole utterance before
+        returning (no incremental streaming), so there's a few seconds of
+        silence before the first sound. Playback and avatar lip-sync chunking
+        work the same way as _say_paplay once the audio is ready.
+        """
+        from .avatar_client import avatar
+        try:
+            samples, sr = self._kokoro.create(
+                text, voice=self.kokoro_voice, speed=self.kokoro_speed,
+                lang="en-us")
+        except Exception as e:
+            print(f"[VOICE] Kokoro synth error: {e}", flush=True)
+            return
+        pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
+        if self._paplay is None:
+            self.play_pcm(pcm, sr)   # sounddevice fallback: no lip-sync chunking
+            return
+        play = None
+        try:
+            latency = max(60, self.mouth_delay_ms)
+            cmd = [self._paplay, "--raw", f"--rate={sr}",
+                   "--format=s16le", "--channels=1",
+                   f"--latency-msec={latency}"]
+            if 0 < self.tts_volume < 100:
+                cmd.append(f"--volume={int(65536 * self.tts_volume / 100)}")
+            if self.sink:
+                cmd.append(f"--device={self.sink}")
+            play = subprocess.Popen(cmd, stdin=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL)
+            avatar.speak("start", text)
+            chunk_bytes = int(sr * 2 * 0.04)      # 40 ms of s16le mono
+            delay_chunks = max(0, latency // 40)
+            fifo: deque[float] = deque()
+            for i in range(0, len(pcm), chunk_bytes):
+                chunk = pcm[i:i + chunk_bytes]
+                play.stdin.write(chunk)
+                arr = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
+                if arr.size:
+                    rms = float(np.sqrt(np.mean(arr * arr))) / 32768.0
+                    fifo.append(min(1.0, (rms / 0.28) ** 0.75))
+                if len(fifo) > delay_chunks:
+                    avatar.mouth(fifo.popleft())
+            play.stdin.close()
+            while fifo:
+                avatar.mouth(fifo.popleft())
+                time.sleep(0.04)
+            play.wait()
+        except Exception as e:
+            print(f"[VOICE] TTS error (kokoro/paplay): {e}", flush=True)
+        finally:
+            avatar.speak("end")
+            try:
+                if play and play.poll() is None:
+                    play.terminate()
+            except Exception:
+                pass
+
     def play_pcm(self, pcm: bytes, rate: int) -> None:
-        """Reproduce PCM int16 mono crudo por el mismo sink que la voz."""
+        """Plays raw int16 mono PCM through the same sink as the voice."""
         if not self.ok and self._paplay is None and sd is None:
             return
         try:
@@ -191,10 +283,10 @@ class Voice:
                                         dtype="int16") as s:
                     s.write(pcm)
         except Exception as e:
-            print(f"[VOICE] error sonido: {e}", flush=True)
+            print(f"[VOICE] sound error: {e}", flush=True)
 
     def chime(self, ready: bool = True) -> None:
-        """Campanilleo agradable: arpegio ascendente = 'lista'."""
+        """Pleasant chime: ascending arpeggio = 'ready'."""
         import numpy as np
         sr = 22050
         notes = [523, 659, 784, 1047] if ready else [784, 523]  # C-E-G-C
@@ -209,12 +301,12 @@ class Voice:
         self.play_pcm(pcm, sr)
 
     def ding(self) -> None:
-        """Ack instantáneo de '¿te escucho?': dos notas rápidas (~0.25s).
-        Mucho más rápido que sintetizar '¿Sí? Dime.' con Piper."""
+        """Instant '¿te escucho?' ack: two quick notes (~0.25s).
+        Much faster than synthesizing '¿Sí? Dime.' with Piper."""
         import numpy as np
         sr = 22050
         audio = np.zeros(0, dtype=np.float32)
-        for f in (659, 988):                       # E5 -> B5, subida amable
+        for f in (659, 988):                       # E5 -> B5, gentle rise
             t = np.linspace(0, 0.11, int(sr * 0.11), False)
             tone = 0.55 * np.sin(2 * np.pi * f * t)
             env = np.minimum(1.0, np.minimum(t * 60, (0.11 - t) * 60))
@@ -240,7 +332,7 @@ class Voice:
                         break
                     stream.write(data)
         except Exception as e:
-            print(f"[VOICE] error TTS (sd): {e}", flush=True)
+            print(f"[VOICE] TTS error (sd): {e}", flush=True)
         finally:
             try:
                 if proc and proc.poll() is None:
@@ -250,7 +342,7 @@ class Voice:
 
 
 class Ear:
-    """Escucha: wake word (openwakeword) + grabación + ASR (whisper)."""
+    """Listening: wake word (openwakeword) + recording + ASR (whisper)."""
 
     def __init__(self, cfg):
         from .config import resolve
@@ -258,8 +350,8 @@ class Ear:
         self.enabled = cfg.get("audio_enabled", True)
         self.lang = cfg.get("language", "es")     # ASR transcription language
         self.device = cfg.get("input_device", None)
-        # Fuerza la captura al mic USB concreto (el source por defecto de Pulse
-        # suele ser la entrada analógica interna, vacía -> "no me escucha").
+        # Forces capture to the specific USB mic (Pulse's default source is
+        # usually the internal analog input, empty -> "she doesn't hear me").
         src = cfg.get("input_source", None)
         if src:
             os.environ["PULSE_SOURCE"] = src
@@ -268,19 +360,19 @@ class Ear:
         self.asr_model_name = cfg.get("asr_model", "base")
         self.wakeword_path = resolve(cfg.get("wakeword_model", "assets/wakeword.onnx"))
         self.wake_threshold = cfg.get("wakeword_threshold", 0.5)
-        # Modo de activación: "asr" (hotword por transcripción, frase exacta),
-        # "openwakeword" (modelo onnx) o "vad" (cualquier voz).
+        # Activation mode: "asr" (transcription-based hotword, exact phrase),
+        # "openwakeword" (onnx model), or "vad" (any voice).
         self.wake_mode = cfg.get("wake_mode", "asr")
         self.wake_phrases = [p.lower() for p in cfg.get("wake_phrases",
                              ["hey mira", "oye mira", "ey mira", "hola mira", "mira"])]
         self.wake_fuzzy = cfg.get("wake_fuzzy_threshold", 0.7)
-        # Beam del ASR para comandos: 3 ≈ misma precisión que 5 y algo más rápido.
+        # ASR beam for commands: 3 ≈ same accuracy as 5 and somewhat faster.
         self.asr_beam = int(cfg.get("asr_beam", 3))
-        # Modelo pequeño SOLO para detectar el wake ("mira" se reconoce hasta
-        # con tiny): transcribir cada ruido ambiente con `small` comía CPU y
-        # añadía ~1-2s de latencia a la activación.
+        # Small model ONLY for detecting the wake word ("mira" is recognized
+        # even with tiny): transcribing every bit of ambient noise with `small`
+        # ate CPU and added ~1-2s of latency to activation.
         self.wake_asr_name = cfg.get("wake_asr_model", "tiny")
-        # Depuración del wake: loguea cada clip transcrito (para afinar).
+        # Wake debugging: logs every transcribed clip (for tuning).
         self.wake_debug = bool(cfg.get("wake_debug", False))
 
         self._asr = None
@@ -302,26 +394,26 @@ class Ear:
             self._asr = WhisperModel(self.asr_model_name, device="cuda",
                                      compute_type="int8_float16")
             self._asr_kind = "faster-whisper-cuda"
-            print(f"[EAR] ASR faster-whisper ({self.asr_model_name}) en CUDA",
+            print(f"[EAR] ASR faster-whisper ({self.asr_model_name}) on CUDA",
                   flush=True)
             return
         except Exception as e:
-            print(f"[EAR] faster-whisper CUDA no disponible: {e}", flush=True)
+            print(f"[EAR] faster-whisper CUDA not available: {e}", flush=True)
         try:
             from faster_whisper import WhisperModel
-            # CPU optimizado: todos los hilos del A78AE, int8.
+            # Optimized CPU: all A78AE threads, int8.
             self._asr = WhisperModel(self.asr_model_name, device="cpu",
                                      compute_type="int8", cpu_threads=threads,
                                      num_workers=1)
             self._asr_kind = "faster-whisper-cpu"
-            print(f"[EAR] ASR faster-whisper ({self.asr_model_name}) en CPU "
-                  f"({threads} hilos)", flush=True)
+            print(f"[EAR] ASR faster-whisper ({self.asr_model_name}) on CPU "
+                  f"({threads} threads)", flush=True)
         except Exception:
-            print("[EAR] ASR no disponible (instala faster-whisper)", flush=True)
+            print("[EAR] ASR not available (install faster-whisper)", flush=True)
 
     def _init_wake_asr(self) -> None:
-        """Whisper `tiny` (int8, 3 hilos) dedicado al wake. Si falla o coincide
-        con el modelo principal, reutiliza el principal."""
+        """Whisper `tiny` (int8, 3 threads) dedicated to the wake word. If it
+        fails or matches the main model, it reuses the main one."""
         if self._asr is None or self.wake_mode != "asr":
             return
         if not self.wake_asr_name or self.wake_asr_name == self.asr_model_name:
@@ -332,11 +424,11 @@ class Ear:
             self._asr_wake = WhisperModel(self.wake_asr_name, device="cpu",
                                           compute_type="int8", cpu_threads=3,
                                           num_workers=1)
-            print(f"[EAR] wake ASR rápido: {self.wake_asr_name} (CPU, 3 hilos)",
+            print(f"[EAR] fast wake ASR: {self.wake_asr_name} (CPU, 3 threads)",
                   flush=True)
         except Exception as e:
-            print(f"[EAR] wake ASR {self.wake_asr_name} no disponible ({e}); "
-                  "uso el principal", flush=True)
+            print(f"[EAR] wake ASR {self.wake_asr_name} not available ({e}); "
+                  "using the main one", flush=True)
             self._asr_wake = self._asr
 
     def _init_wakeword(self) -> None:
@@ -350,9 +442,9 @@ class Ear:
             except TypeError:
                 self._oww = Model(wakeword_model_paths=[str(self.wakeword_path)],
                                   inference_framework="onnx")
-            print("[EAR] wake word cargada", flush=True)
+            print("[EAR] wake word loaded", flush=True)
         except Exception as e:
-            print(f"[EAR] wake word no disponible: {e}", flush=True)
+            print(f"[EAR] wake word not available: {e}", flush=True)
 
     @property
     def asr_available(self) -> bool:
@@ -368,20 +460,20 @@ class Ear:
             return f"hotword ASR: «{self.wake_phrases[0]}»"
         if self.wake_mode == "openwakeword" and self._oww is not None:
             return "openwakeword"
-        return "VAD (cualquier voz)"
+        return "VAD (any voice)"
 
     @property
     def can_listen(self) -> bool:
-        """Modo conversacional posible: hay micrófono y ASR."""
+        """Whether conversational mode is possible: mic and ASR present."""
         return self.ok and self._asr is not None
 
     def wait_for_wake(self, speaking=None, stop=None) -> str | None:
-        """Bloquea hasta detectar la activación por el mic USB, según wake_mode.
+        """Blocks until it detects activation on the USB mic, per wake_mode.
 
-        Devuelve la transcripción del clip de activación (modo "asr"), "" en los
-        modos sin texto (openwakeword/VAD), o None si se detuvo sin activación.
-        Con la transcripción completa, el agente puede ejecutar comandos
-        "one-shot" ("Hey Mira, pausa la música") sin otro turno de escucha.
+        Returns the transcription of the wake clip ("asr" mode), "" in the
+        textless modes (openwakeword/VAD), or None if it stopped with no
+        activation. With the full transcription, the agent can run "one-shot"
+        commands ("Hey Mira, pausa la música") without another listening turn.
         """
         if self.wake_mode == "asr" and self._asr is not None:
             return self._wait_wake_asr(speaking, stop)
@@ -389,21 +481,21 @@ class Ear:
         return "" if woke else None
 
     def _matches_wake(self, text: str) -> bool:
-        """¿La transcripción contiene la activación? (sensible y tolerante)."""
+        """Does the transcription contain the activation phrase? (sensitive and tolerant)."""
         import difflib
         t = re.sub(r"[^\wáéíóúñ ]", "", text.lower()).strip()
         if not t:
             return False
         words = t.split()
-        # 1) Su nombre como palabra suelta (o casi): "mira", "mera", "mila"...
+        # 1) Her name as a standalone word (or close): "mira", "mera", "mila"...
         for w in words:
             if w == "mira" or difflib.SequenceMatcher(None, w, "mira").ratio() >= 0.8:
                 return True
-        # 2) Frases completas como subcadena.
+        # 2) Full phrases as a substring.
         for phrase in self.wake_phrases:
             if phrase in t:
                 return True
-        # 3) Coincidencia difusa por ventanas de palabras.
+        # 3) Fuzzy match over word windows.
         target = self.wake_phrases[0]
         n = len(target.split())
         for i in range(max(1, len(words) - n + 1)):
@@ -413,12 +505,12 @@ class Ear:
         return False
 
     def _wait_wake_asr(self, speaking=None, stop=None) -> str | None:
-        """Hotword por ASR: al oír voz, transcribe un fragmento y busca la frase.
-        Devuelve la transcripción completa (para comandos one-shot) o None.
+        """ASR-based hotword: on hearing voice, transcribes a fragment and looks
+        for the phrase. Returns the full transcription (for one-shot commands) or None.
 
-        Dos etapas: `tiny` (rápido) filtra el ruido ambiente y detecta el wake;
-        solo si viene un comando en la misma frase se re-transcribe ese clip con
-        el modelo bueno (precisión donde importa, velocidad donde no)."""
+        Two stages: `tiny` (fast) filters ambient noise and detects the wake;
+        only if a command comes in the same sentence is that clip re-transcribed
+        with the good model (precision where it matters, speed where it doesn't)."""
         while True:
             if stop is not None and stop.is_set():
                 return None
@@ -427,7 +519,7 @@ class Ear:
                 continue
             text = self.transcribe(clip, beam_size=1, fast=True)
             if self.wake_debug:
-                print(f"[EAR/dbg] oí: {text!r} -> "
+                print(f"[EAR/dbg] heard: {text!r} -> "
                       f"{'WAKE' if text and self._matches_wake(text) else 'no'}",
                       flush=True)
             if not (text and self._matches_wake(text)):
@@ -436,14 +528,14 @@ class Ear:
             if len(tail.split()) >= 2 and self._asr is not self._asr_wake:
                 full = self.transcribe(clip, beam_size=self.asr_beam)
                 if full:
-                    # Si el modelo bueno no captó el "mira", lo anteponemos para
-                    # que strip_wake siga extrayendo el comando.
+                    # If the good model missed the "mira", prepend it so
+                    # strip_wake can still extract the command.
                     text = full if self._matches_wake(full) else f"mira {full}"
             return text
 
     def strip_wake(self, text: str) -> str:
-        """Lo que va DESPUÉS de la palabra de activación ("hey mira pausa" ->
-        "pausa"). "" si no hay nada tras la activación."""
+        """What comes AFTER the wake word ("hey mira pausa" -> "pausa").
+        "" if there's nothing after the activation."""
         import difflib
         t = re.sub(r"[^\wáéíóúñ ]", " ", (text or "").lower()).strip()
         words = t.split()
@@ -453,27 +545,27 @@ class Ear:
         return ""
 
     def _record_on_voice(self, speaking=None, stop=None, window: float = 1.6):
-        """Espera a que empiece la voz (VAD por energía) y graba hasta que el
-        hablante calla (~0.45s de silencio) o hasta `window` seg como máximo.
+        """Waits for voice to start (energy-based VAD) and records until the
+        speaker stops (~0.45s of silence) or up to `window` sec at most.
 
-        Fin adaptativo: una activación seca ("Hey Mira") corta enseguida, pero
-        un comando completo ("Hey Mira, pon los Beatles") cabe entero en el
-        mismo clip -> permite responder sin un segundo turno de escucha.
+        Adaptive ending: a bare activation ("Hey Mira") cuts off right away, but
+        a full command ("Hey Mira, pon los Beatles") fits entirely in the same
+        clip -> allows responding without a second listening turn.
         """
         if sd is None:
             return None
-        sr, block = 16000, 1280            # bloques de 80 ms
+        sr, block = 16000, 1280            # 80 ms blocks
         path = "wake_clip.wav"
         quiet_level = max(200, int(self.voice_onset * 0.55))
-        need_quiet = 5                     # ~0.4s de silencio para cortar
-        min_blocks = 10                    # graba al menos ~0.8s
+        need_quiet = 5                     # ~0.4s of silence to cut off
+        min_blocks = 10                    # records at least ~0.8s
         try:
             with sd.InputStream(samplerate=sr, channels=1, dtype="int16",
                                 blocksize=block, device=self.device) as stream:
-                # 1) esperar onset de voz (con pre-roll: el onset por energía
-                # llega tarde y cortaba el arranque de "Hey Mira")
+                # 1) wait for voice onset (with pre-roll: energy-based onset
+                # arrives late and clipped the start of "Hey Mira")
                 from collections import deque
-                preroll: deque = deque(maxlen=3)     # ~240 ms previos
+                preroll: deque = deque(maxlen=3)     # ~240 ms of lookback
                 while True:
                     if stop is not None and stop.is_set():
                         return None
@@ -486,7 +578,7 @@ class Ear:
                         buf = list(preroll) + [audio]
                         break
                     preroll.append(audio)
-                # 2) grabar hasta silencio o ventana máxima
+                # 2) record until silence or the max window
                 quiet = 0
                 for _ in range(int(window * sr / block)):
                     d, _ = stream.read(block)
@@ -499,7 +591,7 @@ class Ear:
                     else:
                         quiet = 0
         except Exception as e:
-            print(f"[EAR] captura hotword falló: {e}", flush=True)
+            print(f"[EAR] hotword capture failed: {e}", flush=True)
             return None
         pcm = np.concatenate(buf).astype(np.int16)
         with wave.open(path, "wb") as wf:
@@ -513,7 +605,7 @@ class Ear:
         if sd is None:
             return False
         sr = 16000
-        block = 1280  # 80 ms @ 16k, tamaño que espera openwakeword
+        block = 1280  # 80 ms @ 16k, the size openwakeword expects
         try:
             with sd.InputStream(samplerate=sr, channels=1, dtype="int16",
                                 blocksize=block, device=self.device) as stream:
@@ -524,7 +616,7 @@ class Ear:
                         return False
                     data, _ = stream.read(block)
                     if speaking is not None and speaking.is_set():
-                        continue  # ignorar mientras habla
+                        continue  # ignore while speaking
                     audio = np.frombuffer(data, dtype=np.int16).flatten()
                     if self._oww is not None:
                         scores = self._oww.predict(audio)
@@ -533,7 +625,7 @@ class Ear:
                     elif np.max(np.abs(audio)) > self.voice_onset:
                         return True
         except Exception as e:
-            print(f"[EAR] escucha falló: {e}", flush=True)
+            print(f"[EAR] listening failed: {e}", flush=True)
             return False
 
     def transcribe(self, wav_path: str, beam_size: int | None = None,
@@ -544,13 +636,13 @@ class Ear:
         if beam_size is None:
             beam_size = self.asr_beam
         try:
-            # Precisión: beam search + prompt en español (mejora ortografía y
-            # vocabulario). condition_on_previous_text=False evita arrastrar errores.
+            # Accuracy: beam search + Spanish-language prompt (improves spelling
+            # and vocabulary). condition_on_previous_text=False avoids error carry-over.
             segments, _ = asr.transcribe(
                 wav_path, language=self.lang, beam_size=beam_size,
                 temperature=0.0, condition_on_previous_text=False,
-                # El sesgo bilingüe ayuda a que títulos/artistas en inglés
-                # ("Fleetwood Mac") no salgan hispanizados ("buen Mac").
+                # The bilingual bias helps English titles/artists ("Fleetwood
+                # Mac") not come out Hispanicized ("buen Mac").
                 initial_prompt=("Conversación en español con Mira. A veces "
                                 "piden canciones con títulos y artistas en "
                                 "inglés, por ejemplo: pon Dreams de "
@@ -559,7 +651,7 @@ class Ear:
                 vad_parameters={"min_silence_duration_ms": 300})
             return " ".join(s.text for s in segments).strip()
         except Exception as e:
-            print(f"[EAR] transcripción falló: {e}", flush=True)
+            print(f"[EAR] transcription failed: {e}", flush=True)
             return ""
 
     def record_until_silence(self, path: str = "data/input.wav",
@@ -570,10 +662,11 @@ class Ear:
         sr = 16000
         buf, silent, started = [], 0, False
         chunk = int(sr * 0.05)
-        need_silent = int(0.6 / 0.05)   # corta ~0.6s tras dejar de hablar
+        need_silent = int(0.6 / 0.05)   # cuts off ~0.6s after speech stops
 
-        # Umbral de silencio ADAPTATIVO: se calibra con el ruido ambiente de los
-        # primeros 0.3s (antes fijo a 0.010 -> nunca cortaba con ruido de fondo).
+        # ADAPTIVE silence threshold: calibrated against the ambient noise of
+        # the first 0.3s (previously fixed at 0.010 -> never cut off with
+        # background noise).
         noise = {"floor": 0.010, "calibrated": False}
         ambient = []
 
@@ -582,16 +675,16 @@ class Ear:
             vol = float(np.sqrt(np.mean(indata ** 2)))
             buf.append(indata.copy())
             n = len(buf)
-            if n <= 6:                       # calibración de ruido ambiente
+            if n <= 6:                       # ambient noise calibration
                 ambient.append(vol)
                 return
             if not noise["calibrated"]:
                 base = float(np.median(ambient)) if ambient else 0.006
-                # Umbral entre 0.012 y 0.05 (ni tan bajo que no corte, ni tan
-                # alto que corte la voz).
+                # Threshold between 0.012 and 0.05 (not so low it never cuts
+                # off, not so high it clips the voice).
                 noise["floor"] = min(0.05, max(0.012, base * 2.8))
                 noise["calibrated"] = True
-            if n < 24:                       # graba al menos ~1.2s antes de cortar
+            if n < 24:                       # records at least ~1.2s before cutting off
                 return
             thresh = noise["floor"]
             if vol < thresh:
@@ -609,7 +702,7 @@ class Ear:
                 while not started and (_t.time() - t0) < max_seconds:
                     sd.sleep(50)
         except Exception as e:
-            print(f"[EAR] grabación falló: {e}", flush=True)
+            print(f"[EAR] recording failed: {e}", flush=True)
             return None
         if not buf:
             return None

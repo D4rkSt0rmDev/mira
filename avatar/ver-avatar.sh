@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Abre el avatar de Mira en el escritorio de la Jetson.
+# Opens Mira's avatar on the Jetson's desktop, fullscreen (kiosk mode).
 #
-# Ningún navegador snap ve la GPU Tegra (drivers L4T fuera del confinamiento),
-# así que el WebGL va por software. Medido en esta Jetson (ventana 760x860):
-#   - Firefox (llvmpipe multihilo): ~23 fps  ← el que usamos
-#   - Chromium (SwiftShader):       ~13 fps
-# Desde otro dispositivo no hace falta nada: http://192.168.100.22:8890 (GPU real).
+# No snap browser can see the Tegra GPU (L4T drivers are outside the
+# confinement), so WebGL runs on software. Measured on this Jetson (760x860 window):
+#   - Firefox (multi-threaded llvmpipe): ~23 fps  ← the one we use
+#   - Chromium (SwiftShader):            ~13 fps
+# Fullscreen renders more pixels than that 760x860 measurement, so expect a
+# lower fps (the adaptive resolution in app.js will scale down to compensate).
+# From another device nothing extra is needed: http://192.168.100.22:8890 (real GPU).
 #
-# Nota: renderizar en la propia Jetson cuesta CPU (compite con el ASR de Mira
-# y puede contribuir al aviso de over-current). Para uso continuo es mejor
-# verla desde el móvil/portátil.
-exec firefox --new-window "http://127.0.0.1:8890/" -width 760 -height 860 "$@"
+# Note: rendering on the Jetson itself costs CPU (competes with Mira's ASR
+# and can contribute to the over-current warning). For continuous use it's
+# better to view it from a phone/laptop.
+# --kiosk hides all browser chrome; to exit, switch windows (Alt+Tab) and
+# kill it with `pkill firefox`, or Ctrl+Alt+F4 depending on the window manager.
+exec firefox --kiosk "http://127.0.0.1:8890/" "$@"

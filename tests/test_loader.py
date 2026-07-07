@@ -1,4 +1,4 @@
-"""Tests del loader (Tarea 4): hardware, resolución de modelo, permisos, instalación."""
+"""Tests for the loader (Task 4): hardware, model resolution, permissions, installation."""
 import json
 import zipfile
 from pathlib import Path
@@ -55,7 +55,7 @@ def make_pkg(tmp_path, name, **manifest_overrides):
     return container.pack(src, tmp_path / f"{name}.mira")
 
 
-# ---------- resolución de modelo (criterio de validación de la spec §6) ----------
+# ---------- model resolution (validation criteria from spec §6) ----------
 
 def test_same_package_resolves_by_hardware(pkg):
     assert loader.resolve_model(MANIFEST, JETSON)["model"] == "qwen3:3b"
@@ -74,7 +74,7 @@ def test_no_model_fits(tmp_path):
     assert loader.resolve_model(m, JETSON)["model"] is None
 
 
-# ---------- requisitos (milestone: rechaza lo no soportado, carga lo que sí) ----------
+# ---------- requirements (milestone: rejects what's unsupported, loads what's not) ----------
 
 def test_requirements_checks():
     assert loader.check_requirements(MANIFEST, JETSON) == []
@@ -96,7 +96,7 @@ def test_evaluate_loads_supported_and_blocks_unsupported(pkg, tmp_path):
                        requirements={"tier_min": "pro",
                                      "min_unified_memory_gb": 64})
     ev = loader.evaluate_package(pro_pkg, hw=JETSON)
-    assert not ev["loadable"] and "hardware no soportado" in ev["blocked_reason"]
+    assert not ev["loadable"] and "unsupported hardware" in ev["blocked_reason"]
     assert loader.evaluate_package(pro_pkg, hw=DGX)["loadable"]
 
 
@@ -107,10 +107,10 @@ def test_evaluate_blocks_tampered(pkg):
         for n, b in files.items():
             z.writestr(n, b)
     ev = loader.evaluate_package(pkg, hw=JETSON)
-    assert not ev["loadable"] and "rechazado" in ev["blocked_reason"]
+    assert not ev["loadable"] and "rejected" in ev["blocked_reason"]
 
 
-# ---------- permisos ----------
+# ---------- permissions ----------
 
 def test_consents_by_trust_level(pkg):
     e = signing.keygen("Proyecto", official=True)
@@ -124,7 +124,7 @@ def test_consents_by_trust_level(pkg):
     assert c["ask"] == ["audio.record", "spotify.control"] and c["auto"] == []
 
 
-# ---------- instalación ----------
+# ---------- installation ----------
 
 @pytest.fixture()
 def root(tmp_path):
@@ -182,5 +182,5 @@ def test_install_activate_keeps_model_if_needs_pull(pkg, root):
 
 def test_install_blocked_raises(root, tmp_path):
     pro_pkg = make_pkg(tmp_path, "propack", requirements={"tier_min": "pro"})
-    with pytest.raises(PackageError, match="no soportado"):
+    with pytest.raises(PackageError, match="unsupported"):
         loader.install_package(pro_pkg, granted=[], root=root, hw=JETSON)

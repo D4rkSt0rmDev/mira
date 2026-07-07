@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Autorización única de Spotify para Mira (OAuth).
+"""One-time Spotify authorization for Mira (OAuth).
 
-1) Crea una app en https://developer.spotify.com/dashboard y añade la Redirect URI
+1) Create an app at https://developer.spotify.com/dashboard and add the Redirect URI
    http://127.0.0.1:8080/callback
-2) Pon client_id y client_secret en config.json -> music.spotify
-3) Ejecuta este script: te dará una URL. Ábrela, acepta, y pega aquí la URL a la
-   que te redirige. Se guardará el token en data/.spotify_cache.
+2) Put client_id and client_secret in config.json -> music.spotify
+3) Run this script: it will give you a URL. Open it, accept, and paste here the URL
+   it redirects you to. The token will be saved to data/.spotify_cache.
 """
 import json
 import sys
@@ -23,23 +23,23 @@ def main() -> int:
     cid, sec = sp.get("client_id"), sp.get("client_secret")
     red = sp.get("redirect_uri", "http://127.0.0.1:8080/callback")
     if not cid or not sec:
-        print("Faltan client_id/client_secret en config.json -> music.spotify")
+        print("Missing client_id/client_secret in config.json -> music.spotify")
         return 1
     try:
         from spotipy.oauth2 import SpotifyOAuth
     except Exception as e:
-        print("spotipy no instalado:", e)
+        print("spotipy not installed:", e)
         return 1
     auth = SpotifyOAuth(client_id=cid, client_secret=sec, redirect_uri=red,
                         scope=SCOPE, cache_path=str(ROOT / "data" / ".spotify_cache"),
                         open_browser=False)
     url = auth.get_authorize_url()
-    print("\n1) Abre esta URL en un navegador y acepta:\n", url)
-    print("\n2) Te redirigirá a una URL (127.0.0.1...). Cópiala entera y pégala:")
-    redirected = input("\nURL de redirección> ").strip()
+    print("\n1) Open this URL in a browser and accept:\n", url)
+    print("\n2) It will redirect you to a URL (127.0.0.1...). Copy it whole and paste it:")
+    redirected = input("\nRedirect URL> ").strip()
     code = auth.parse_response_code(redirected)
     auth.get_access_token(code, as_dict=False)
-    print("\n✅ Autorizado. Token guardado. Ya puedes pedirle música a Mira.")
+    print("\n✅ Authorized. Token saved. You can now ask Mira for music.")
     return 0
 
 

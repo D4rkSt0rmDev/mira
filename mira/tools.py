@@ -1,8 +1,8 @@
-"""Tool calling y actuación (blueprint §4.3).
+"""Tool calling and actuation (blueprint §4.3).
 
-Las tools son las primitivas ejecutables del agente: mapean 1:1 a los operadores
-del HTN y se exponen como *function calling* al LLM. Seguridad no negociable:
-allowlist de tools, rate-limit de internet y sandbox de `run_python`.
+Tools are the agent's executable primitives: they map 1:1 to the HTN's
+operators and are exposed as *function calling* to the LLM. Non-negotiable
+security: tool allowlist, internet rate-limit, and `run_python` sandbox.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class ToolResult:
 
 
 class ToolBox:
-    """Despachador de tools con memoria/percepción/voz inyectadas."""
+    """Tool dispatcher with memory/perception/voice injected."""
 
     def __init__(self, cfg, memory, perception, voice, llm, state, music=None,
                  display=None, models=None):
@@ -36,7 +36,8 @@ class ToolBox:
         self.state = state
         self.music = music
         self.display = display
-        self.models = models          # ModelManager (swap núcleo <-> VLM)
+        self.models = models          # ModelManager (swap core <-> VLM)
+        self.lang = cfg.get("language", "es")
         self.allow = set(cfg.get("safety", {}).as_dict().get("allowlist_tools", [])
                          if hasattr(cfg.get("safety", {}), "as_dict") else [])
         self._last_web = 0.0
@@ -60,99 +61,117 @@ class ToolBox:
             "describe_scene": self.describe_scene,
         }
 
+    def _t(self, es: str, en: str) -> str:
+        return en if self.lang == "en" else es
+
     # ------------------------------------------------------------------
     def call(self, name: str, **kwargs) -> ToolResult:
         if self.allow and name not in self.allow:
-            return ToolResult(False, f"tool '{name}' no permitida por allowlist")
+            return ToolResult(False, self._t(f"tool '{name}' no permitida por allowlist",
+                                             f"tool '{name}' not allowed by allowlist"))
         fn = self._registry.get(name)
         if fn is None:
-            return ToolResult(False, f"tool desconocida: {name}")
+            return ToolResult(False, self._t(f"tool desconocida: {name}",
+                                             f"unknown tool: {name}"))
         try:
             return fn(**kwargs)
         except TypeError as e:
-            return ToolResult(False, f"args inválidos para {name}: {e}")
+            return ToolResult(False, self._t(f"args inválidos para {name}: {e}",
+                                             f"invalid args for {name}: {e}"))
         except Exception as e:
-            return ToolResult(False, f"error en {name}: {e}")
+            return ToolResult(False, self._t(f"error en {name}: {e}",
+                                             f"error in {name}: {e}"))
 
     def names(self) -> list[str]:
         return [n for n in self._registry if (not self.allow or n in self.allow)]
 
     # ------------------------------------------------------------------
-    # Primitivas
+    # Primitives
     # ------------------------------------------------------------------
     def web_search(self, query: str = "", **_) -> ToolResult:
         if not self.cfg.tools.get("web_search_enabled", True):
-            return ToolResult(False, "búsqueda web deshabilitada")
+            return ToolResult(False, self._t("búsqueda web deshabilitada",
+                                             "web search disabled"))
         now = time.time()
         if now - self._last_web < self._web_rl:
-            return ToolResult(False, "rate-limit de web; espera un momento")
+            return ToolResult(False, self._t("rate-limit de web; espera un momento",
+                                             "web rate-limit; wait a moment"))
         self._last_web = now
         query = (query or "").strip()
         if not query:
-            return ToolResult(False, "consulta vacía")
+            return ToolResult(False, self._t("consulta vacía", "empty query"))
         try:
-            from ddgs import DDGS            # paquete nuevo
+            from ddgs import DDGS            # new package
         except Exception:
             try:
-                from duckduckgo_search import DDGS  # paquete antiguo
+                from duckduckgo_search import DDGS  # old package
             except Exception:
-                return ToolResult(False, "librería de búsqueda no instalada")
+                return ToolResult(False, self._t("librería de búsqueda no instalada",
+                                                 "search library not installed"))
         try:
             try:
-                ddgs = DDGS(timeout=6)       # evita colgarse ante DNS/red lenta
+                ddgs = DDGS(timeout=6)       # avoids hanging on slow DNS/network
             except TypeError:
                 ddgs = DDGS()
             with ddgs:
                 results = list(ddgs.text(query, region="wt-wt", max_results=3))
             if not results:
-                return ToolResult(True, f"sin resultados para '{query}'", [])
+                return ToolResult(True, self._t(f"sin resultados para '{query}'",
+                                                f"no results for '{query}'"), [])
             top = results[0]
             body = top.get("body") or top.get("snippet") or ""
             summary = f"'{query}': {top.get('title','')} — {body[:280]}"
             self.last_observation = summary
             return ToolResult(True, summary, results)
         except Exception as e:
-            return ToolResult(False, f"sin conexión para buscar ({str(e)[:60]})")
+            return ToolResult(False, self._t(f"sin conexión para buscar ({str(e)[:60]})",
+                                             f"no connection to search ({str(e)[:60]})"))
 
     def capture_frame(self, **_) -> ToolResult:
         frame = self.perception.capture_frame() if self.perception else None
         if frame is None:
-            return ToolResult(False, "sin cámara disponible")
-        return ToolResult(True, "frame capturado", frame)
+            return ToolResult(False, self._t("sin cámara disponible", "no camera available"))
+        return ToolResult(True, self._t("frame capturado", "frame captured"), frame)
 
     def detect_objects(self, **_) -> ToolResult:
         if not self.perception:
-            return ToolResult(False, "percepción no disponible")
+            return ToolResult(False, self._t("percepción no disponible",
+                                             "perception not available"))
         dets = self.perception.detect_now()
         if dets is None:
-            return ToolResult(False, "sin cámara/visión disponible")
+            return ToolResult(False, self._t("sin cámara/visión disponible",
+                                             "no camera/vision available"))
         if not dets:
-            self.last_observation = "no veo objetos reconocibles ahora mismo"
+            self.last_observation = self._t("no veo objetos reconocibles ahora mismo",
+                                            "I don't see any recognizable objects right now")
             return ToolResult(True, self.last_observation, [])
         labels = ", ".join(f"{d['label']}({d['conf']:.2f})" for d in dets[:6])
-        self.last_observation = f"veo: {labels}"
+        self.last_observation = self._t(f"veo: {labels}", f"I see: {labels}")
         return ToolResult(True, self.last_observation, dets)
 
     def describe_scene(self, **_) -> ToolResult:
-        """Descripción de ESCENA con un VLM pequeño (blueprint §4.1: "ver lo que
-        sea"). Uso puntual: swap núcleo->moondream->núcleo vía ModelManager
-        (§6.2, en 8 GB no caben ambos residentes). Lento (~15-30s): el agente
-        avisa antes de llamarlo."""
+        """SCENE description with a small VLM (blueprint §4.1: "see whatever it
+        is"). One-off use: swap core->moondream->core via ModelManager
+        (§6.2, on 8 GB both can't be resident at once). Slow (~15-30s): the
+        agent gives a heads-up before calling it."""
         if not self.perception:
-            return ToolResult(False, "percepción no disponible")
+            return ToolResult(False, self._t("percepción no disponible",
+                                             "perception not available"))
         frame = self.perception.capture_frame()
         if frame is None:
-            return ToolResult(False, "sin cámara disponible")
+            return ToolResult(False, self._t("sin cámara disponible", "no camera available"))
         try:
             import base64
             import cv2
             ok, jpg = cv2.imencode(".jpg", frame,
                                    [int(cv2.IMWRITE_JPEG_QUALITY), 85])
             if not ok:
-                return ToolResult(False, "no pude codificar la imagen")
+                return ToolResult(False, self._t("no pude codificar la imagen",
+                                                 "couldn't encode the image"))
             b64 = base64.b64encode(jpg.tobytes()).decode()
         except Exception as e:
-            return ToolResult(False, f"error preparando imagen: {e}")
+            return ToolResult(False, self._t(f"error preparando imagen: {e}",
+                                             f"error preparing image: {e}"))
         vmodel = self.cfg.llm.get("vision_model", "moondream")
         desc_en = ""
         try:
@@ -167,10 +186,15 @@ class ToolBox:
             desc_en = ((msg or {}).get("content") or "").strip()
         finally:
             if self.models:
-                self.models.ensure_core()   # vuelve el núcleo (anti-fragmentación)
+                self.models.ensure_core()   # brings the core back (anti-fragmentation)
         if not desc_en:
-            return ToolResult(False, "no pude describir la escena")
-        # El VLM responde en inglés; el núcleo la trae al español de Mira.
+            return ToolResult(False, self._t("no pude describir la escena",
+                                             "I couldn't describe the scene"))
+        if self.lang == "en":
+            # The VLM already answers in English: no translation needed.
+            self.last_observation = f"scene: {desc_en}"
+            return ToolResult(True, desc_en, desc_en)
+        # The VLM answers in English; the core brings it into Mira's Spanish.
         desc = self.llm.generate(
             f"Traduce al español, breve y natural, sin añadir nada:\n{desc_en}",
             system="Eres traductora. Devuelve SOLO la traducción.",
@@ -181,41 +205,44 @@ class ToolBox:
     def query_memory(self, query: str = "", k: int = 5, **_) -> ToolResult:
         rows = self.memory.retrieve(query, k=k)
         if not rows:
-            return ToolResult(True, "no encuentro recuerdos relevantes", [])
+            return ToolResult(True, self._t("no encuentro recuerdos relevantes",
+                                            "I can't find any relevant memories"), [])
         txt = " | ".join(r["text"][:120] for r in rows)
-        return ToolResult(True, f"recuerdos: {txt}", rows)
+        return ToolResult(True, self._t(f"recuerdos: {txt}", f"memories: {txt}"), rows)
 
     def store_memory(self, text: str = "", salience: float = 0.5,
                      kind: str = "observation", **_) -> ToolResult:
         mem_id = self.memory.write(text, kind=kind, salience=float(salience))
-        return ToolResult(bool(mem_id), f"guardado ({kind})", mem_id)
+        return ToolResult(bool(mem_id), self._t(f"guardado ({kind})", f"saved ({kind})"), mem_id)
 
     def speak(self, text: str = "", **_) -> ToolResult:
         text = (text or "").strip()
         if not text:
-            return ToolResult(False, "nada que decir")
+            return ToolResult(False, self._t("nada que decir", "nothing to say"))
         if self.display:
             self.display.said(text)
         if self.voice:
             self.voice.say(text)
         print(f"[MIRA 🗣] {text}", flush=True)
-        return ToolResult(True, f"dije: {text[:80]}")
+        return ToolResult(True, self._t(f"dije: {text[:80]}", f"said: {text[:80]}"))
 
     def reflect(self, **_) -> ToolResult:
         report = self.memory.consolidate()
         insight = report.get("insight")
         if insight:
-            return ToolResult(True, f"reflexión: {insight}", report)
-        return ToolResult(True, "consolidé memoria (sin insight nuevo)", report)
+            return ToolResult(True, self._t(f"reflexión: {insight}",
+                                            f"reflection: {insight}"), report)
+        return ToolResult(True, self._t("consolidé memoria (sin insight nuevo)",
+                                        "consolidated memory (no new insight)"), report)
 
     def run_python(self, code: str = "", **_) -> ToolResult:
         if not self.cfg.tools.get("run_python_enabled", True):
-            return ToolResult(False, "run_python deshabilitado")
+            return ToolResult(False, self._t("run_python deshabilitado", "run_python disabled"))
         code = (code or "").strip()
         if not code:
-            return ToolResult(False, "código vacío")
+            return ToolResult(False, self._t("código vacío", "empty code"))
         timeout = int(self.cfg.tools.get("run_python_timeout", 5))
-        # Sandbox: subproceso aislado, sin red por defecto, con límite de tiempo.
+        # Sandbox: isolated subprocess, no network by default, with a time limit.
         wrapper = (
             "import sys, resource, builtins\n"
             "resource.setrlimit(resource.RLIMIT_CPU, (%d, %d))\n"
@@ -233,15 +260,15 @@ class ToolBox:
             err = (proc.stderr or "").strip()
             if proc.returncode != 0:
                 return ToolResult(False, f"python error: {err[:200]}")
-            return ToolResult(True, out[:400] or "(sin salida)", out)
+            return ToolResult(True, out[:400] or self._t("(sin salida)", "(no output)"), out)
         except subprocess.TimeoutExpired:
             return ToolResult(False, "run_python: timeout")
 
     def wait(self, seconds: float = 1.0, **_) -> ToolResult:
         time.sleep(min(float(seconds), 3.0))
-        return ToolResult(True, "esperé")
+        return ToolResult(True, self._t("esperé", "waited"))
 
-    # --- Volumen del altavoz (PulseAudio, estilo Alexa) ---
+    # --- Speaker volume (PulseAudio, Alexa-style) ---
     def _sink(self) -> str:
         try:
             s = self.cfg.voice.get("output_sink", None)
@@ -264,10 +291,10 @@ class ToolBox:
         try:
             if action == "mute":
                 subprocess.run(["pactl", "set-sink-mute", sink, "1"], timeout=4)
-                return ToolResult(True, "silencio")
+                return ToolResult(True, self._t("silencio", "muted"))
             if action == "unmute":
                 subprocess.run(["pactl", "set-sink-mute", sink, "0"], timeout=4)
-                return ToolResult(True, "sonido activado")
+                return ToolResult(True, self._t("sonido activado", "unmuted"))
             cur = self._current_volume()
             cur = cur if cur is not None else 60
             if action == "set" and level is not None:
@@ -276,52 +303,62 @@ class ToolBox:
                 new = cur - 12
             else:                       # up
                 new = cur + 12
-            new = max(0, min(130, new))  # techo 130% para no distorsionar
+            new = max(0, min(130, new))  # cap at 130% so it doesn't distort
             subprocess.run(["pactl", "set-sink-mute", sink, "0"], timeout=4)
             subprocess.run(["pactl", "set-sink-volume", sink, f"{new}%"], timeout=4)
-            return ToolResult(True, f"volumen al {new}%")
+            return ToolResult(True, self._t(f"volumen al {new}%", f"volume at {new}%"))
         except Exception as e:
-            return ToolResult(False, f"no pude cambiar el volumen ({str(e)[:50]})")
+            return ToolResult(False, self._t(f"no pude cambiar el volumen ({str(e)[:50]})",
+                                             f"couldn't change the volume ({str(e)[:50]})"))
 
-    # --- Música (Spotify) ---
+    # --- Music (Spotify) ---
     def play_music(self, query: str = "", **_) -> ToolResult:
         if self.music is None:
-            return ToolResult(False, "Spotify no está configurado")
+            return ToolResult(False, self._t("Spotify no está configurado",
+                                             "Spotify isn't configured"))
         ok, msg = self.music.play(query)
         if ok and self.display:
-            # msg tipo "reproduciendo <cancion> de <artista>"
-            song = msg.replace("reproduciendo", "").strip()
+            # msg looks like "reproduciendo <cancion> de <artista>" / "playing <song> by <artist>"
+            song = msg.replace("reproduciendo" if self.lang != "en" else "playing", "").strip()
             self.display.song(song)
         return ToolResult(ok, msg)
 
     def pause_music(self, **_) -> ToolResult:
         if self.music is None:
-            return ToolResult(False, "Spotify no está configurado")
+            return ToolResult(False, self._t("Spotify no está configurado",
+                                             "Spotify isn't configured"))
         ok, msg = self.music.pause()
         return ToolResult(ok, msg)
 
     def next_music(self, **_) -> ToolResult:
         if self.music is None:
-            return ToolResult(False, "Spotify no está configurado")
+            return ToolResult(False, self._t("Spotify no está configurado",
+                                             "Spotify isn't configured"))
         ok, msg = self.music.next_track()
         return ToolResult(ok, msg)
 
     # ------------------------------------------------------------------
-    # Esquema para function-calling del LLM (subconjunto principal)
+    # Schema for the LLM's function-calling (main subset)
     # ------------------------------------------------------------------
     def openai_schema(self) -> list[dict]:
         specs = {
-            "web_search": ("Busca información en internet.",
+            "web_search": (self._t("Busca información en internet.",
+                                   "Search for information on the internet."),
                            {"query": {"type": "string"}}, ["query"]),
-            "detect_objects": ("Mira por la cámara y describe qué objetos hay.", {}, []),
-            "query_memory": ("Recupera recuerdos relevantes.",
+            "detect_objects": (self._t("Mira por la cámara y describe qué objetos hay.",
+                                       "Look through the camera and describe what objects are there."),
+                              {}, []),
+            "query_memory": (self._t("Recupera recuerdos relevantes.",
+                                     "Retrieve relevant memories."),
                              {"query": {"type": "string"}}, ["query"]),
-            "store_memory": ("Guarda algo importante en memoria.",
+            "store_memory": (self._t("Guarda algo importante en memoria.",
+                                     "Save something important to memory."),
                              {"text": {"type": "string"},
                               "salience": {"type": "number"}}, ["text"]),
-            "speak": ("Di algo en voz alta.",
+            "speak": (self._t("Di algo en voz alta.", "Say something out loud."),
                       {"text": {"type": "string"}}, ["text"]),
-            "run_python": ("Ejecuta un cálculo en Python (sandbox).",
+            "run_python": (self._t("Ejecuta un cálculo en Python (sandbox).",
+                                   "Run a calculation in Python (sandboxed)."),
                            {"code": {"type": "string"}}, ["code"]),
         }
         out = []

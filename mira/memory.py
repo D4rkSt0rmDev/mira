@@ -1,14 +1,14 @@
-"""Motor de memoria y aprendizaje continuo (blueprint §3).
+"""Memory engine and continual learning (blueprint §3).
 
-Jerarquía:
-  - Episódica (corto plazo): tabla SQLite con timestamp y metadatos.
-  - Semántica (largo plazo): vector store (embeddings) para RAG.
-  - Belief store: hechos/opiniones con confianza, revisables.
+Hierarchy:
+  - Episodic (short term): SQLite table with timestamp and metadata.
+  - Semantic (long term): vector store (embeddings) for RAG.
+  - Belief store: facts/opinions with confidence, revisable.
 
-"Aprender" = actualizar memoria recuperable + estado estructurado (no los pesos).
-Recuperación ponderada por recencia × importancia × relevancia (Generative Agents).
-Consolidación ("sueño"): resume episódico→semántico, decae salience, promueve lo
-importante y sintetiza *insights*.
+"Learning" = updating retrievable memory + structured state (not the weights).
+Retrieval weighted by recency × importance × relevance (Generative Agents).
+Consolidation ("sleep"): summarizes episodic->semantic, decays salience, promotes
+what's important, and synthesizes *insights*.
 """
 from __future__ import annotations
 
@@ -61,18 +61,19 @@ class Memory:
         self.w_v = cfg.get("w_relevance", 1.4)
         self.k = cfg.get("retrieve_k", 6)
         self.prune_floor = cfg.get("prune_below_salience", 0.12)
+        self.lang = cfg.get("language", "es")
 
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self._conn.executescript(SCHEMA)
         self._conn.commit()
 
-        # Vector store paralelo: ids + matriz de embeddings (persistido en .npz).
+        # Parallel vector store: ids + embedding matrix (persisted as .npz).
         self._ids: list[str] = []
         self._mat: np.ndarray | None = None
         self._load_vectors()
 
     # ------------------------------------------------------------------
-    # Vector store (numpy sobre disco — robusto y sin dependencias pesadas)
+    # Vector store (numpy on disk — robust and without heavy dependencies)
     # ------------------------------------------------------------------
     def _load_vectors(self) -> None:
         if self.vec_path.exists():
@@ -90,7 +91,7 @@ class Memory:
             mat = self._mat if self._mat is not None else np.zeros((0, 1), np.float32)
             np.savez(self.vec_path, ids=np.array(self._ids, dtype=object), mat=mat)
         except Exception as e:
-            print(f"[MEM] no se pudo guardar vectores: {e}", flush=True)
+            print(f"[MEM] could not save vectors: {e}", flush=True)
 
     def _add_vector(self, mem_id: str, vec: np.ndarray) -> None:
         vec = vec.astype(np.float32).reshape(1, -1)
@@ -99,14 +100,14 @@ class Memory:
             self._ids = [mem_id]
         else:
             if vec.shape[1] != self._mat.shape[1]:
-                # Dimensiones dispares (p.ej. cambió el modelo de embeddings): reajusta.
+                # Mismatched dimensions (e.g. the embedding model changed): resize.
                 d = self._mat.shape[1]
                 vec = _resize(vec, d)
             self._mat = np.vstack([self._mat, vec])
             self._ids.append(mem_id)
 
     # ------------------------------------------------------------------
-    # Escritura
+    # Writing
     # ------------------------------------------------------------------
     def write(self, text: str, kind: str = "observation", source: str = "self",
               salience: float = 0.4, confidence: float = 0.7) -> str:
@@ -125,11 +126,11 @@ class Memory:
             self._add_vector(mem_id, self.llm.embed(text))
             self._save_vectors()
         except Exception as e:
-            print(f"[MEM] embed/store falló: {e}", flush=True)
+            print(f"[MEM] embed/store failed: {e}", flush=True)
         return mem_id
 
     # ------------------------------------------------------------------
-    # Recuperación ponderada (recencia × importancia × relevancia)
+    # Weighted retrieval (recency × importance × relevance)
     # ------------------------------------------------------------------
     def retrieve(self, query: str, k: int | None = None,
                  kinds: Iterable[str] | None = None) -> list[dict]:
@@ -184,13 +185,13 @@ class Memory:
         return self._conn.execute("SELECT COUNT(*) FROM memories").fetchone()[0]
 
     # ------------------------------------------------------------------
-    # Belief store (modificación de creencias) — blueprint §3.3
+    # Belief store (belief revision) — blueprint §3.3
     # ------------------------------------------------------------------
     def upsert_belief(self, statement: str, confidence: float = 0.6) -> None:
         statement = statement.strip()
         if not statement:
             return
-        # ¿existe una creencia muy similar? (por embedding)
+        # Does a very similar belief already exist? (by embedding)
         existing = self._nearest_belief(statement)
         now = time.time()
         if existing and existing[1] > 0.86:
@@ -242,13 +243,13 @@ class Memory:
         return [{"statement": s, "confidence": c} for s, c in cur.fetchall()]
 
     # ------------------------------------------------------------------
-    # Consolidación ("sueño") — blueprint §3.3
+    # Consolidation ("sleep") — blueprint §3.3
     # ------------------------------------------------------------------
     def consolidate(self) -> dict:
-        """Resume lo reciente, decae salience, poda trivial, sintetiza insight."""
+        """Summarizes recent memories, decays salience, prunes trivia, synthesizes an insight."""
         report = {"decayed": 0, "pruned": 0, "insight": None}
 
-        # 1) Decaimiento de salience de lo no-consolidado y viejo.
+        # 1) Salience decay for old, non-consolidated memories.
         now = time.time()
         rows = self._fetch_rows(order="ts ASC")
         for r in rows:
@@ -261,7 +262,7 @@ class Memory:
                                    (new_sal, r["id"]))
                 report["decayed"] += 1
 
-        # 2) Poda de recuerdos triviales por debajo del suelo.
+        # 2) Prune trivial memories below the floor.
         cur = self._conn.execute(
             "SELECT id FROM memories WHERE salience < ? AND kind NOT IN "
             "('insight','fact','belief','dialogue')", (self.prune_floor,))
@@ -273,16 +274,19 @@ class Memory:
         if prune_ids:
             self._forget_vectors(set(prune_ids))
 
-        # 3) Reflexión: sintetiza un insight de alto nivel de lo reciente.
+        # 3) Reflection: synthesizes a high-level insight from recent memories.
         recent = self.recent(k=20)
         if len(recent) >= 4 and self.llm.available:
             corpus = "\n".join(f"- ({r['kind']}) {r['text']}" for r in recent)
-            insight = self.llm.summarize(
-                corpus,
-                instruction=("Eres Mira reflexionando sobre tus experiencias recientes. "
-                             "Sintetiza UN aprendizaje o patrón de alto nivel en 1-2 frases, "
-                             "en primera persona."),
-            )
+            if self.lang == "en":
+                instruction = ("You are Mira reflecting on your recent experiences. "
+                              "Synthesize ONE high-level learning or pattern in 1-2 "
+                              "sentences, in first person.")
+            else:
+                instruction = ("Eres Mira reflexionando sobre tus experiencias recientes. "
+                              "Sintetiza UN aprendizaje o patrón de alto nivel en 1-2 frases, "
+                              "en primera persona.")
+            insight = self.llm.summarize(corpus, instruction=instruction)
             if insight:
                 self.write(insight, kind="insight", source="self", salience=0.8)
                 report["insight"] = insight
@@ -306,7 +310,7 @@ class Memory:
 
 
 def _resize(vec: np.ndarray, dim: int) -> np.ndarray:
-    """Ajusta un vector/matriz (n,d0) a (n,dim) por recorte o padding."""
+    """Adjusts a vector/matrix (n,d0) to (n,dim) by trimming or padding."""
     d0 = vec.shape[1]
     if d0 == dim:
         return vec

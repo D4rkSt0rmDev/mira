@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Menú interactivo para escuchar y elegir la voz de Mira (Piper).
+"""Interactive menu to listen to and choose Mira's voice (Piper).
 
-Lista las voces de voices/ (y voices/es/), sintetiza una frase de muestra con
-cada una y la reproduce por el altavoz USB. Al elegir, guarda la voz en
-config.json (voice.voice_model).
+Lists the voices in voices/ (and voices/es/, voices/en/), synthesizes a sample sentence
+with each one and plays it through the USB speaker. On choosing, saves the
+voice to config.json (voice.voice_model).
 
-Uso:  python scripts/choose_voice.py     (or  ./voice.sh)
+Usage:  python scripts/choose_voice.py     (or  ./voice.sh)
 """
 from __future__ import annotations
 
@@ -19,6 +19,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "config.json"
 SAMPLE = "¡Hola! Soy Mira. ¿Quieres jugar conmigo? ¡Puedo cantar y contarte cosas!"
+SAMPLE_EN = "Hi! I'm Mira. Do you want to play with me? I can sing and tell you things!"
+
+
+def voice_lang(voice: Path) -> str:
+    try:
+        meta = json.loads(voice.with_suffix(".onnx.json").read_text())
+        return meta.get("language", {}).get("code", "es")[:2]
+    except Exception:
+        return "es"
 
 
 def load_cfg() -> dict:
@@ -27,10 +36,10 @@ def load_cfg() -> dict:
 
 def find_voices() -> list[Path]:
     voices: list[Path] = []
-    for d in (ROOT / "voices", ROOT / "voices" / "es"):
+    for d in (ROOT / "voices", ROOT / "voices" / "es", ROOT / "voices" / "en"):
         if d.exists():
             voices += sorted(d.glob("*.onnx"))
-    # únicas por nombre, con .onnx.json presente
+    # unique by name, with .onnx.json present
     seen, out = set(), []
     for v in voices:
         if v.name in seen:
@@ -50,6 +59,7 @@ def play(voice: Path, cfg) -> None:
     pbin = piper_bin(cfg)
     sink = cfg["voice"].get("output_sink") or None
     rate = cfg["voice"].get("piper_rate", 22050)
+    sample = SAMPLE_EN if voice_lang(voice) == "en" else SAMPLE
     os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     paplay = shutil.which("paplay")
     try:
@@ -62,7 +72,7 @@ def play(voice: Path, cfg) -> None:
                 cmd.append(f"--device={sink}")
             play = subprocess.Popen(cmd, stdin=piper.stdout, stderr=subprocess.DEVNULL)
             piper.stdout.close()
-            piper.stdin.write(SAMPLE.encode() + b"\n")
+            piper.stdin.write(sample.encode() + b"\n")
             piper.stdin.close()
             play.wait()
         else:
@@ -70,64 +80,67 @@ def play(voice: Path, cfg) -> None:
                                       "-c", "1", "-q", "-"],
                                      stdin=piper.stdout, stderr=subprocess.DEVNULL)
             piper.stdout.close()
-            piper.stdin.write(SAMPLE.encode() + b"\n")
+            piper.stdin.write(sample.encode() + b"\n")
             piper.stdin.close()
             aplay.wait()
     except Exception as e:
-        print(f"  (no se pudo reproducir: {e})")
+        print(f"  (couldn't play: {e})")
 
 
 def save_choice(voice: Path, cfg) -> None:
     rel = os.path.relpath(voice, ROOT)
-    cfg["voice"]["voice_model"] = rel
+    key = "voice_model_en" if voice_lang(voice) == "en" else "voice_model"
+    cfg["voice"][key] = rel
     CONFIG.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\n✅ Voz elegida: {voice.stem}  ->  guardada en config.json")
-    print("   Reinicia a Mira para aplicarla:  systemctl --user restart mira.service")
+    print(f"\n✅ Voice chosen: {voice.stem}  ->  saved to config.json (voice.{key})")
+    if key == "voice_model_en":
+        print("   Used when \"language\": \"en\" in config.json.")
+    print("   Restart Mira to apply it:  systemctl --user restart mira.service")
 
 
 def main() -> int:
     cfg = load_cfg()
     voices = find_voices()
     if not voices:
-        print("No hay voces en voices/. Ejecuta la extracción primero.")
+        print("No voices in voices/. Run the extraction first.")
         return 1
     current = cfg["voice"].get("voice_model", "")
     print("\n" + "=" * 56)
-    print("   🎙  MENÚ DE VOCES DE MIRA")
+    print("   🎙  MIRA VOICE MENU")
     print("=" * 56)
     for i, v in enumerate(voices, 1):
-        mark = "  <- actual" if v.name in current else ""
+        mark = "  <- current" if v.name in current else ""
         print(f"  {i:2}. {v.stem}{mark}")
-    print("\nComandos:  <número> escuchar · e<número> elegir · a escuchar todas · q salir")
-    print("Ej.:  7  (escucha la 7)   ·   e7  (elige la 7)\n")
+    print("\nCommands:  <number> listen · e<number> choose · a listen to all · q quit")
+    print("E.g.:  7  (listen to 7)   ·   e7  (choose 7)\n")
 
     while True:
         try:
-            cmd = input("voz> ").strip().lower()
+            cmd = input("voice> ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
-        if cmd in ("q", "quit", "salir", ""):
+        if cmd in ("q", "quit", ""):
             return 0
         if cmd == "a":
             for v in voices:
                 print(f"  ▶ {v.stem}")
                 play(v, cfg)
             continue
-        elegir = cmd.startswith("e")
-        num = cmd[1:] if elegir else cmd
+        choose = cmd.startswith("e")
+        num = cmd[1:] if choose else cmd
         if not num.isdigit():
-            print("  (usa un número, o e<número> para elegir)")
+            print("  (use a number, or e<number> to choose)")
             continue
         idx = int(num) - 1
         if not (0 <= idx < len(voices)):
-            print("  (número fuera de rango)")
+            print("  (number out of range)")
             continue
         v = voices[idx]
-        if elegir:
+        if choose:
             save_choice(v, cfg)
             return 0
-        print(f"  ▶ escuchando: {v.stem}")
+        print(f"  ▶ listening to: {v.stem}")
         play(v, cfg)
 
 

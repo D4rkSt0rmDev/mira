@@ -1,4 +1,4 @@
-"""Tests de la Tarea 5: componentes ricos (voz/face/tools) y política en runtime."""
+"""Tests for Task 5: rich components (voice/face/tools) and runtime policy."""
 import json
 from pathlib import Path
 
@@ -72,7 +72,7 @@ def install(pkg, root, granted):
                                   installed_models=["llama3.2:1b"])
 
 
-# ---------- extracción y resolución ----------
+# ---------- extraction and resolution ----------
 
 def test_resolve_voice_matches_and_misses(root):
     assert loader.resolve_voice("es_ES-hikari", root) == "voices/es/es-hikari.onnx"
@@ -100,23 +100,23 @@ def test_face_with_state_pngs_is_compatible(tmp_path, root):
         (fs.packages_dir() / "com.test.rica" / "face" / "face2d").as_posix()
 
 
-# ---------- política en el runtime ----------
+# ---------- runtime policy ----------
 
 def test_policy_enforces_denied_permissions(tmp_path, root):
     pkg = make_rich_pkg(tmp_path)
-    # community sin firma: todo pide opt-in; solo se concede spotify.control
+    # unsigned community package: everything needs opt-in; only spotify.control is granted
     install(pkg, root, granted=["spotify.control"])
     cfg = json.loads(json.dumps(BASE_CFG))
     notes = apply_policy(cfg, root)
 
-    assert cfg["perception"]["audio_enabled"] is False      # audio.record denegado
-    assert cfg["perception"]["camera_enabled"] is False     # camera.read denegado
-    assert cfg["tools"]["web_search_enabled"] is False      # network denegado
-    assert cfg["music"]["enabled"] is True                  # concedido
+    assert cfg["perception"]["audio_enabled"] is False      # audio.record denied
+    assert cfg["perception"]["camera_enabled"] is False     # camera.read denied
+    assert cfg["tools"]["web_search_enabled"] is False      # network denied
+    assert cfg["music"]["enabled"] is True                  # granted
     allow = cfg["safety"]["allowlist_tools"]
     assert "web_search" not in allow and "capture_frame" not in allow
     assert "play_music" in allow and "speak" in allow
-    assert any("denegado" in n for n in notes)
+    assert any("denied" in n for n in notes)
 
 
 def test_policy_applies_voice_and_ignores_incompatible_face(tmp_path, root):
@@ -127,11 +127,11 @@ def test_policy_applies_voice_and_ignores_incompatible_face(tmp_path, root):
     notes = apply_policy(cfg, root)
     assert cfg["voice"]["voice_model"] == "voices/es/es-hikari.onnx"
     assert cfg["voice"]["length_scale"] == round(1 / 0.9, 3)
-    assert cfg["ui"]["faces_dir"] == "assets/faces"          # cara no compatible
+    assert cfg["ui"]["faces_dir"] == "assets/faces"          # incompatible face
     assert any("clips/visemes" in n for n in notes)
-    # todo concedido: nada se apaga
+    # everything granted: nothing gets turned off
     assert cfg["perception"]["audio_enabled"] and cfg["music"]["enabled"]
-    # pero tools.json trae network deshabilitada -> web_search fuera igualmente
+    # but tools.json disables network -> web_search stays out regardless
     assert "web_search" not in cfg["safety"]["allowlist_tools"]
 
 

@@ -1,7 +1,7 @@
-# Núcleo cognitivo de Mira (venv con --system-site-packages para heredar
-# OpenCV+CUDA, TensorRT y numpy del sistema Jetson).
-# numpy DEBE quedar en 1.x: cv2/scipy/TensorRT del sistema Jetson están
-# compilados contra numpy 1.x; numpy 2.x rompe la visión. Pin estricto.
+# Mira's cognitive core (venv with --system-site-packages to inherit
+# OpenCV+CUDA, TensorRT, and numpy from the Jetson system).
+# numpy MUST stay on 1.x: the Jetson system's cv2/scipy/TensorRT are
+# built against numpy 1.x; numpy 2.x breaks vision. Strict pin.
 numpy==1.26.4
 ollama>=0.3.0
 gtpyhop>=1.9.0
@@ -9,7 +9,15 @@ ddgs>=9.0
 sounddevice>=0.4
 onnxruntime>=1.17
 openwakeword>=0.6
-# Percepción de audio (ASR). CTranslate2 trae wheels aarch64.
+# Audio perception (ASR). CTranslate2 ships aarch64 wheels.
 faster-whisper>=1.0
-# Música por voz (Spotify Web API).
+# Voice-controlled music (Spotify Web API).
 spotipy>=2.24
+# English TTS voice (Kokoro-82M), used instead of Piper when language="en".
+# kokoro-onnx's declared numpy>=2.0.2 conflicts with the numpy 1.x pin above
+# and is NOT actually required at runtime: install with --no-deps, then
+# install its own deps separately, then re-pin numpy.
+#   pip install --no-deps kokoro-onnx espeakng-loader phonemizer-fork
+#   pip install attrs dlinfo joblib segments typing-extensions
+#   pip install "numpy==1.26.4"
+# kokoro-onnx>=0.5.0

@@ -1,12 +1,12 @@
-"""Visión: captura de cámara (CSI/USB) + detección YOLO acelerada (blueprint §4.1).
+"""Vision: camera capture (CSI/USB) + accelerated YOLO detection (blueprint §4.1).
 
-Backends de detección, por orden de preferencia:
-  1. Motor TensorRT de Ultralytics (.engine)  -> máximo rendimiento en Jetson.
-  2. Modelo Ultralytics .pt (torch/CUDA)        -> fallback si no hay engine.
-  3. Deshabilitado                              -> el agente sigue funcionando "a ciegas".
+Detection backends, in order of preference:
+  1. Ultralytics TensorRT engine (.engine)  -> max performance on Jetson.
+  2. Ultralytics .pt model (torch/CUDA)     -> fallback if there's no engine.
+  3. Disabled                               -> the agent keeps running "blind".
 
-La cámara se abre con GStreamer (CSI/argus) o V4L2 (USB); si no hay cámara, todo
-degrada con elegancia y `detect()` devuelve None.
+The camera is opened with GStreamer (CSI/argus) or V4L2 (USB); with no camera,
+everything degrades gracefully and `detect()` returns None.
 """
 from __future__ import annotations
 
@@ -38,10 +38,10 @@ class Camera:
 
     def _open(self) -> None:
         if cv2 is None:
-            print("[VISION] OpenCV no disponible; cámara off", flush=True)
+            print("[VISION] OpenCV not available; camera off", flush=True)
             return
         tried = []
-        # 1) CSI (argus) por GStreamer
+        # 1) CSI (argus) via GStreamer
         if self.source in ("auto", "csi"):
             try:
                 cap = cv2.VideoCapture(self._gst_csi(), cv2.CAP_GSTREAMER)
@@ -49,7 +49,7 @@ class Camera:
                     ok, _ = cap.read()
                     if ok:
                         self._cap, self._kind = cap, "csi"
-                        print("[VISION] cámara CSI (nvargus) abierta", flush=True)
+                        print("[VISION] CSI camera (nvargus) opened", flush=True)
                         return
                 cap.release()
             except Exception as e:
@@ -65,13 +65,13 @@ class Camera:
                         ok, _ = cap.read()
                         if ok:
                             self._cap, self._kind = cap, f"usb{idx}"
-                            print(f"[VISION] cámara USB /dev/video{idx} abierta",
+                            print(f"[VISION] USB camera /dev/video{idx} opened",
                                   flush=True)
                             return
                     cap.release()
                 except Exception as e:
                     tried.append(f"usb{idx}:{e}")
-        print(f"[VISION] sin cámara (intentos: {tried or 'ninguno'})", flush=True)
+        print(f"[VISION] no camera (attempts: {tried or 'none'})", flush=True)
 
     @property
     def available(self) -> bool:
@@ -100,7 +100,7 @@ class Camera:
 
 
 class Detector:
-    """YOLO con backend TensorRT/torch vía Ultralytics; degrada a no-op."""
+    """YOLO with a TensorRT/torch backend via Ultralytics; degrades to a no-op."""
 
     def __init__(self, cfg):
         self.cfg = cfg
@@ -117,23 +117,23 @@ class Detector:
         try:
             from ultralytics import YOLO
         except Exception:
-            print("[VISION] ultralytics no instalado; detección off", flush=True)
+            print("[VISION] ultralytics not installed; detection off", flush=True)
             return
         try:
             if Path(engine).exists():
                 self.model = YOLO(str(engine))
                 self.backend = "tensorrt"
-                print(f"[VISION] YOLO TensorRT engine cargado: {engine.name}",
+                print(f"[VISION] YOLO TensorRT engine loaded: {engine.name}",
                       flush=True)
             else:
-                # Sin engine -> .pt por torch/CUDA. Si la ruta no existe, usa el
-                # nombre base para que Ultralytics lo descargue automáticamente.
+                # No engine -> .pt via torch/CUDA. If the path doesn't exist, use
+                # the base name so Ultralytics downloads it automatically.
                 weights = str(pt) if Path(pt).exists() else Path(str(pt)).name
                 self.model = YOLO(weights)
                 self.backend = "torch"
-                print(f"[VISION] YOLO torch cargado: {weights}", flush=True)
+                print(f"[VISION] YOLO torch loaded: {weights}", flush=True)
         except Exception as e:
-            print(f"[VISION] no se pudo cargar YOLO: {e}", flush=True)
+            print(f"[VISION] could not load YOLO: {e}", flush=True)
             self.model = None
 
     @property
@@ -146,7 +146,7 @@ class Detector:
         try:
             res = self.model(frame, imgsz=self.imgsz, conf=self.conf, verbose=False)
         except Exception as e:
-            print(f"[VISION] inferencia falló: {e}", flush=True)
+            print(f"[VISION] inference failed: {e}", flush=True)
             return None
         out: list[dict] = []
         for r in res:
@@ -155,7 +155,7 @@ class Detector:
                 cls = int(b.cls[0])
                 out.append({"label": names.get(cls, str(cls)),
                             "conf": float(b.conf[0])})
-        # Colapsa duplicados por etiqueta, quedándose con la confianza máxima.
+        # Collapses duplicates by label, keeping the maximum confidence.
         agg: dict[str, float] = {}
         for d in out:
             agg[d["label"]] = max(agg.get(d["label"], 0.0), d["conf"])

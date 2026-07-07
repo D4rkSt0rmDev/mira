@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -81,57 +81,57 @@
 <body>
 <header>
   <div class="dot" id="miradot"></div>
-  <h1>Mira <span>· Panel de control</span></h1>
-  <div class="meta" id="headmeta">conectando…</div>
+  <h1>Mira <span>· Control Panel</span></h1>
+  <div class="meta" id="headmeta">connecting…</div>
 </header>
 <nav>
   <button data-tab="control" class="sel">Control</button>
-  <button data-tab="doctor">Diagnóstico</button>
+  <button data-tab="doctor">Doctor</button>
   <button data-tab="logs">Logs</button>
-  <button data-tab="config">Configuración</button>
+  <button data-tab="config">Config</button>
 </nav>
 <main>
 
 <section class="tab sel" id="tab-control">
-  <h2>Servicios</h2>
+  <h2>Services</h2>
   <div class="cards" id="services"></div>
-  <h2>Sistema</h2>
+  <h2>System</h2>
   <div class="stats" id="stats"></div>
-  <h2>Prueba de voz</h2>
+  <h2>Voice test</h2>
   <div class="toolbar">
-    <input type="text" id="speaktext" value="Hola Phoebe, el panel funciona.">
-    <button class="act primary" id="speakbtn">Hablar</button>
+    <input type="text" id="speaktext" value="Hi Phoebe, the panel works.">
+    <button class="act primary" id="speakbtn">Speak</button>
   </div>
 </section>
 
 <section class="tab" id="tab-doctor">
   <div class="toolbar">
-    <button class="act primary" id="docbtn">Ejecutar diagnóstico</button>
-    <span class="note">Verifica la instalación completa: Ollama/GPU, modelos, audio USB, YOLO, Spotify, swap, DNS, numpy…</span>
+    <button class="act primary" id="docbtn">Run diagnostics</button>
+    <span class="note">Checks the full install: Ollama/GPU, models, USB audio, YOLO, Spotify, swap, DNS, numpy…</span>
   </div>
-  <div class="box" id="doctor"><div class="check"><span class="detail">Aún no se ha ejecutado.</span></div></div>
+  <div class="box" id="doctor"><div class="check"><span class="detail">Not run yet.</span></div></div>
 </section>
 
 <section class="tab" id="tab-logs">
   <div class="toolbar">
     <select id="logfile"><option value="mira">mira.log</option><option value="librespot">librespot.log</option></select>
-    <input type="text" id="logfilter" placeholder="filtrar (p. ej. EAR, ERROR, spotify)…">
-    <label><input type="checkbox" id="logfollow" checked> seguir</label>
-    <button class="act" id="logclear">Limpiar vista</button>
+    <input type="text" id="logfilter" placeholder="filter (e.g. EAR, ERROR, spotify)…">
+    <label><input type="checkbox" id="logfollow" checked> follow</label>
+    <button class="act" id="logclear">Clear view</button>
   </div>
   <div class="box"><div id="logview"></div></div>
 </section>
 
 <section class="tab" id="tab-config">
   <div class="toolbar">
-    <button class="act primary" id="cfgsave">Guardar</button>
-    <button class="act" id="cfgreload">Recargar</button>
-    <button class="act" id="cfgrestart">Guardar y reiniciar Mira</button>
-    <span class="note">Se guarda backup en <code>config.json.bak</code>. Los cambios aplican al reiniciar Mira.</span>
+    <button class="act primary" id="cfgsave">Save</button>
+    <button class="act" id="cfgreload">Reload</button>
+    <button class="act" id="cfgrestart">Save and restart Mira</button>
+    <span class="note">A backup is saved to <code>config.json.bak</code>. Changes apply when Mira restarts.</span>
   </div>
-  <h2>Ajustes frecuentes</h2>
+  <h2>Common settings</h2>
   <div class="fields" id="fields"></div>
-  <h2>config.json completo</h2>
+  <h2>Full config.json</h2>
   <textarea id="cfgraw" spellcheck="false"></textarea>
 </section>
 
@@ -150,15 +150,15 @@ const toast = msg => {
 };
 const esc = s => s.replace(/&/g,"&amp;").replace(/</g,"&lt;");
 
-/* ---------- pestañas ---------- */
+/* ---------- tabs ---------- */
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav button, .tab").forEach(e => e.classList.remove("sel"));
   b.classList.add("sel"); $("#tab-" + b.dataset.tab).classList.add("sel");
 });
 
 /* ---------- control ---------- */
-const NICE = {"mira.service":"Mira (agente)", "librespot-mira.service":"Spotify (librespot)",
-              "mira-panel.service":"Este panel", "ollama.service":"Ollama (LLM, sistema)"};
+const NICE = {"mira.service":"Mira (agent)", "librespot-mira.service":"Spotify (librespot)",
+              "mira-panel.service":"This panel", "ollama.service":"Ollama (LLM, system)"};
 async function refreshStatus() {
   try {
     const st = await api("/api/status");
@@ -169,10 +169,10 @@ async function refreshStatus() {
       const ctl = !s.system && s.name !== "mira-panel.service";
       return `<div class="card"><h3>${NICE[s.name] || s.name}
         <span class="badge ${s.active}">${s.active}</span></h3>
-        <div class="sub">${s.enabled === "enabled" ? "autoarranca" : "arranque manual"}${s.since ? " · desde " + s.since.replace(/^\w+ /, "") : ""}</div>
+        <div class="sub">${s.enabled === "enabled" ? "autostarts" : "manual start"}${s.since ? " · since " + s.since.replace(/^\w+ /, "") : ""}</div>
         <div class="btns">${ctl ? ["start","stop","restart"].map(a =>
           `<button class="act" onclick="svc('${s.name}','${a}',this)">${a}</button>`).join("") :
-          '<span class="note">solo lectura</span>'}</div></div>`;
+          '<span class="note">read only</span>'}</div></div>`;
     }).join("");
     const gb = kb => (kb/1048576).toFixed(1);
     const memUsed = st.mem.total - st.mem.available, memPct = 100*memUsed/st.mem.total;
@@ -183,21 +183,21 @@ async function refreshStatus() {
     $("#stats").innerHTML = `
       <div class="stat"><div class="k">RAM</div><div class="v">${gb(memUsed)} / ${gb(st.mem.total)} GB</div>${bar(memPct,75,90)}</div>
       <div class="stat"><div class="k">Swap</div><div class="v">${gb(st.mem.swap_used)} / ${gb(st.mem.swap_total)} GB</div>${bar(swapPct,50,80)}</div>
-      <div class="stat"><div class="k">Disco (raíz)</div><div class="v">${(st.disk.free/1073741824).toFixed(1)} GB libres</div>${bar(diskPct,80,92)}</div>
-      <div class="stat"><div class="k">Temperatura máx.</div><div class="v">${temp.toFixed(0)} °C</div>${bar(100*temp/90,66,83)}</div>
-      <div class="stat"><div class="k">Carga (1/5/15 min)</div><div class="v" style="font-size:16px">${st.load.join(" · ")}</div></div>`;
-  } catch (e) { $("#headmeta").textContent = "sin conexión con el panel"; }
+      <div class="stat"><div class="k">Disk (root)</div><div class="v">${(st.disk.free/1073741824).toFixed(1)} GB free</div>${bar(diskPct,80,92)}</div>
+      <div class="stat"><div class="k">Max temperature</div><div class="v">${temp.toFixed(0)} °C</div>${bar(100*temp/90,66,83)}</div>
+      <div class="stat"><div class="k">Load (1/5/15 min)</div><div class="v" style="font-size:16px">${st.load.join(" · ")}</div></div>`;
+  } catch (e) { $("#headmeta").textContent = "no connection to the panel"; }
 }
 window.svc = async (name, action, btn) => {
   btn.disabled = true;
   const r = await api("/api/service", {name, action});
-  toast(r.ok ? `${action} ${NICE[name]||name}: listo` : "Error: " + r.msg);
+  toast(r.ok ? `${action} ${NICE[name]||name}: done` : "Error: " + r.msg);
   btn.disabled = false; refreshStatus();
 };
 $("#speakbtn").onclick = async () => {
   $("#speakbtn").disabled = true;
   const r = await api("/api/speak", {text: $("#speaktext").value});
-  toast(r.ok ? "Reproducido por el altavoz USB" : "Error: " + r.msg);
+  toast(r.ok ? "Played through the USB speaker" : "Error: " + r.msg);
   $("#speakbtn").disabled = false;
 };
 
@@ -205,7 +205,7 @@ $("#speakbtn").onclick = async () => {
 const ICON = {ok: "✅", warn: "⚠️", fail: "❌"};
 $("#docbtn").onclick = async () => {
   $("#docbtn").disabled = true;
-  $("#doctor").innerHTML = '<div class="check"><span class="detail">Ejecutando comprobaciones (puede tardar ~20 s por numpy)…</span></div>';
+  $("#doctor").innerHTML = '<div class="check"><span class="detail">Running checks (can take ~20s because of numpy)…</span></div>';
   try {
     const checks = await api("/api/doctor");
     $("#doctor").innerHTML = checks.map(c =>
@@ -245,23 +245,23 @@ async function pollLogs() {
 $("#logfile").onchange = $("#logfilter").onchange = () => { logOffset = -1; $("#logview").textContent = ""; };
 $("#logclear").onclick = () => $("#logview").textContent = "";
 
-/* ---------- configuración ---------- */
+/* ---------- config ---------- */
 let META = {personas: [], voices: []};
 const FIELDS = [
-  ["Persona activa", "persona", "select", "personas"],
-  ["Idioma (es/en)", "language", "text"],
-  ["Nombre de la usuaria", "user_name", "text"],
-  ["Modelo LLM núcleo", "llm.core_model", "text"],
-  ["Modelo de fondo", "llm.background_model", "text"],
-  ["Contexto (num_ctx)", "llm.num_ctx", "number"],
-  ["Voz TTS", "voice.voice_model", "select", "voices"],
-  ["Volumen de voz (%)", "voice.tts_volume", "number"],
-  ["Modelo ASR", "perception.asr_model", "text"],
-  ["Umbral wake (0–1)", "perception.wake_fuzzy_threshold", "number"],
-  ["Debug del wake", "perception.wake_debug", "checkbox"],
-  ["Música activada", "music.enabled", "checkbox"],
-  ["Volumen ducking (%)", "music.duck_volume", "number"],
-  ["Prob. de hablar sola", "loop.speak_probability", "number"],
+  ["Active persona", "persona", "select", "personas"],
+  ["Language (es/en)", "language", "text"],
+  ["User's name", "user_name", "text"],
+  ["Core LLM model", "llm.core_model", "text"],
+  ["Background model", "llm.background_model", "text"],
+  ["Context (num_ctx)", "llm.num_ctx", "number"],
+  ["TTS voice", "voice.voice_model", "select", "voices"],
+  ["Voice volume (%)", "voice.tts_volume", "number"],
+  ["ASR model", "perception.asr_model", "text"],
+  ["Wake threshold (0-1)", "perception.wake_fuzzy_threshold", "number"],
+  ["Wake debug", "perception.wake_debug", "checkbox"],
+  ["Music enabled", "music.enabled", "checkbox"],
+  ["Ducking volume (%)", "music.duck_volume", "number"],
+  ["Self-talk probability", "loop.speak_probability", "number"],
 ];
 const getPath = (o, p) => p.split(".").reduce((a, k) => a && a[k], o);
 const setPath = (o, p, v) => { const ks = p.split("."); const last = ks.pop();
@@ -297,22 +297,22 @@ async function loadConfig() {
 }
 $("#cfgraw").onchange = () => {
   try { renderFields(JSON.parse($("#cfgraw").value)); }
-  catch (e) { toast("JSON inválido: " + e.message); }
+  catch (e) { toast("Invalid JSON: " + e.message); }
 };
 async function saveConfig() {
   let cfg;
   try { cfg = JSON.parse($("#cfgraw").value); }
-  catch (e) { toast("JSON inválido, no se guardó: " + e.message); return false; }
+  catch (e) { toast("Invalid JSON, not saved: " + e.message); return false; }
   const r = await api("/api/config", cfg);
   toast(r.ok ? r.msg : "Error: " + (r.error || r.msg));
   return r.ok;
 }
 $("#cfgsave").onclick = saveConfig;
-$("#cfgreload").onclick = () => loadConfig().then(() => toast("config recargada"));
+$("#cfgreload").onclick = () => loadConfig().then(() => toast("config reloaded"));
 $("#cfgrestart").onclick = async () => {
   if (await saveConfig()) {
     const r = await api("/api/service", {name: "mira.service", action: "restart"});
-    toast(r.ok ? "Guardado y Mira reiniciada" : "Guardado, pero el reinicio falló: " + r.msg);
+    toast(r.ok ? "Saved and Mira restarted" : "Saved, but the restart failed: " + r.msg);
     refreshStatus();
   }
 };

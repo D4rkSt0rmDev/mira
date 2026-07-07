@@ -1,4 +1,4 @@
-"""CLI del formato .mira (spec §5): keygen, pack, sign, verify, info, keyring."""
+"""CLI for the .mira format (spec §5): keygen, pack, sign, verify, info, keyring."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ import typer
 from . import container, fs, signing
 from .container import PackageError
 
-app = typer.Typer(help="Formato de paquete de personalidad .mira (spec v0.1)",
+app = typer.Typer(help=".mira personality package format (spec v0.1)",
                   no_args_is_help=True, add_completion=False)
 
 LEVEL_STYLE = {"official": ("OFFICIAL", typer.colors.GREEN),
@@ -52,20 +52,20 @@ def home():
 
 
 @app.command()
-def keygen(name: str = typer.Option(..., "--name", "-n", help="Nombre del creador"),
+def keygen(name: str = typer.Option(..., "--name", "-n", help="Creator name"),
            official: bool = typer.Option(
-               False, help="Marcar como llave del proyecto (nivel official)")):
-    """Genera un par de llaves Ed25519 y confía la pública en el keyring."""
+               False, help="Mark as the project's key (official level)")):
+    """Generates an Ed25519 keypair and trusts the public one in the keyring."""
     e = signing.keygen(name, official=official)
     typer.echo(f"key_id : {e['key_id']}  ({e['level']})")
-    typer.echo(f"privada: {e['private_key_path']}  (¡no la compartas!)")
-    typer.echo(f"pública: confiada en {signing.keyring_dir()}")
+    typer.echo(f"private: {e['private_key_path']}  (don't share it!)")
+    typer.echo(f"public : trusted in {signing.keyring_dir()}")
 
 
 @app.command()
-def pack(src: Path = typer.Argument(..., help="Carpeta de la personalidad"),
-         output: Path = typer.Option(None, "--output", "-o", help="Ruta del .mira")):
-    """Empaqueta una carpeta en .mira (valida schemas, genera MANIFEST.sha256)."""
+def pack(src: Path = typer.Argument(..., help="Personality folder"),
+         output: Path = typer.Option(None, "--output", "-o", help="Path of the .mira")):
+    """Packs a folder into a .mira (validates schemas, generates MANIFEST.sha256)."""
     try:
         out = container.pack(src, output)
     except PackageError as e:
@@ -76,21 +76,21 @@ def pack(src: Path = typer.Argument(..., help="Carpeta de la personalidad"),
 
 
 @app.command()
-def sign(package: Path = typer.Argument(..., help="Paquete .mira a firmar"),
+def sign(package: Path = typer.Argument(..., help=".mira package to sign"),
          key: str = typer.Option(None, "--key", "-k",
-                                 help="key_id o ruta de la llave privada")):
-    """Firma un .mira con Ed25519 (añade signature.sig y regenera hashes)."""
+                                 help="key_id or path of the private key")):
+    """Signs a .mira with Ed25519 (adds signature.sig and regenerates hashes)."""
     try:
         r = signing.sign_package(package, key)
     except PackageError as e:
         _fail(str(e))
-    typer.secho(f"✓ firmado con {r['key_id']} ({r['signed_at']})",
+    typer.secho(f"✓ signed with {r['key_id']} ({r['signed_at']})",
                 fg=typer.colors.GREEN)
 
 
 @app.command()
-def verify(package: Path = typer.Argument(..., help="Paquete .mira a verificar")):
-    """Verifica hashes y firma; imprime el nivel de confianza (spec §3.1)."""
+def verify(package: Path = typer.Argument(..., help=".mira package to verify")):
+    """Verifies hashes and signature; prints the trust level (spec §3.1)."""
     try:
         r = signing.verify_package(package)
     except PackageError as e:
@@ -104,13 +104,13 @@ def verify(package: Path = typer.Argument(..., help="Paquete .mira a verificar")
     for p in r["problems"]:
         typer.secho(f"  ✗ {p}", fg=typer.colors.RED)
     if r["level"] == "rejected":
-        typer.secho("BLOQUEADO: no cargar este paquete.", fg=typer.colors.RED)
+        typer.secho("BLOCKED: do not load this package.", fg=typer.colors.RED)
         raise typer.Exit(1)
 
 
 @app.command()
-def info(package: Path = typer.Argument(..., help="Paquete .mira")):
-    """Muestra manifest, permisos, requisitos y contenido."""
+def info(package: Path = typer.Argument(..., help=".mira package")):
+    """Shows the manifest, permissions, requirements, and contents."""
     try:
         i = container.info(package)
     except PackageError as e:
@@ -119,50 +119,50 @@ def info(package: Path = typer.Argument(..., help="Paquete .mira")):
     a = m.get("author", {})
     typer.secho(f"{m.get('name', '?')} v{m.get('version', '?')}", bold=True)
     typer.echo(f"  id        : {m.get('id', '?')}   (spec {m.get('spec_version', '?')})")
-    typer.echo(f"  descripción: {m.get('description', '—')}")
-    typer.echo(f"  autor     : {a.get('name', '—')}  "
-               f"[{a.get('publisher_key_id') or 'sin firmar'}]")
-    typer.echo(f"  licencia  : {m.get('license', '—')}   creado: {m.get('created', '—')}")
+    typer.echo(f"  description: {m.get('description', '—')}")
+    typer.echo(f"  author    : {a.get('name', '—')}  "
+               f"[{a.get('publisher_key_id') or 'unsigned'}]")
+    typer.echo(f"  license   : {m.get('license', '—')}   created: {m.get('created', '—')}")
     mo = m.get("model", {})
     if mo:
-        typer.echo(f"  modelo    : {mo.get('preferred')}  "
+        typer.echo(f"  model     : {mo.get('preferred')}  "
                    f"(fallbacks: {', '.join(mo.get('fallbacks', [])) or '—'}; "
                    f"ctx ≥ {mo.get('min_context', '—')})")
     rq = m.get("requirements", {})
     if rq:
-        typer.echo(f"  requisitos: {json.dumps(rq, ensure_ascii=False)}")
+        typer.echo(f"  requirements: {json.dumps(rq, ensure_ascii=False)}")
     perms = m.get("permissions", [])
-    typer.echo(f"  permisos  : {', '.join(perms) if perms else 'ninguno'}")
+    typer.echo(f"  permissions: {', '.join(perms) if perms else 'none'}")
     comps = [k for k, v in m.get("components", {}).items() if v]
     if comps:
-        typer.echo(f"  componentes: {', '.join(comps)}")
-    typer.echo(f"  firmado   : {'sí' if i['has_signature'] else 'no'}")
-    typer.echo("  contenido :")
+        typer.echo(f"  components: {', '.join(comps)}")
+    typer.echo(f"  signed    : {'yes' if i['has_signature'] else 'no'}")
+    typer.echo("  contents  :")
     for f in i["files"]:
         typer.echo(f"    - {f}")
 
 
 @app.command()
 def hw():
-    """Muestra el perfil de hardware detectado (memoria, GPU, tier)."""
+    """Shows the detected hardware profile (memory, GPU, tier)."""
     from . import loader
     p = loader.hardware_profile()
     typer.secho(p["name"], bold=True)
-    typer.echo(f"  memoria unificada: {p['unified_memory_gb']} GB")
-    typer.echo(f"  GPU: {'sí' if p['gpu'] else 'no'}   tier: {p['tier']}")
-    typer.echo(f"  presupuesto de modelo: "
+    typer.echo(f"  unified memory: {p['unified_memory_gb']} GB")
+    typer.echo(f"  GPU: {'yes' if p['gpu'] else 'no'}   tier: {p['tier']}")
+    typer.echo(f"  model budget: "
                f"~{p['unified_memory_gb'] * loader.MODEL_BUDGET_FRACTION:.1f} GB")
 
 
 @app.command()
-def install(package: Path = typer.Argument(..., help="Paquete .mira"),
+def install(package: Path = typer.Argument(..., help=".mira package"),
             dry_run: bool = typer.Option(False, "--dry-run",
-                                         help="Solo evaluar, sin instalar"),
+                                         help="Only evaluate, don't install"),
             yes: bool = typer.Option(False, "--yes", "-y",
-                                     help="Conceder todos los permisos sin preguntar"),
+                                     help="Grant all permissions without asking"),
             activate: bool = typer.Option(False, "--activate",
-                                          help="Además, activarla en config.json")):
-    """Evalúa e instala una personalidad: confianza → hardware → modelo → permisos."""
+                                          help="Also activate it in config.json")):
+    """Evaluates and installs a personality: trust -> hardware -> model -> permissions."""
     from . import loader
     try:
         ev = loader.evaluate_package(package,
@@ -177,35 +177,35 @@ def install(package: Path = typer.Argument(..., help="Paquete .mira"),
     for n in trust["notes"]:
         typer.echo(f"  · {n}")
     hw_p = ev["hardware"]
-    typer.echo(f"  equipo: {hw_p['name']} ({hw_p['unified_memory_gb']} GB, "
+    typer.echo(f"  device: {hw_p['name']} ({hw_p['unified_memory_gb']} GB, "
                f"tier {hw_p['tier']})")
 
     if not ev["loadable"]:
-        typer.secho(f"✗ NO se puede cargar: {ev['blocked_reason']}",
+        typer.secho(f"✗ CANNOT load: {ev['blocked_reason']}",
                     fg=typer.colors.RED)
         raise typer.Exit(1)
 
     mo = ev["model"]
-    typer.secho(f"  modelo: {mo['model']}"
-                + (" (falta: ollama pull …)" if mo["needs_pull"] else " (instalado)"),
+    typer.secho(f"  model: {mo['model']}"
+                + (" (missing: ollama pull …)" if mo["needs_pull"] else " (installed)"),
                 fg=typer.colors.CYAN)
     for s in mo["skipped"]:
-        typer.echo(f"    descartado {s}")
+        typer.echo(f"    skipped {s}")
 
     consents = ev["consents"]
     if consents["auto"]:
-        typer.echo(f"  permisos pre-aprobados ({trust['level']}): "
+        typer.echo(f"  pre-approved permissions ({trust['level']}): "
                    f"{', '.join(consents['auto'])}")
     if dry_run:
         if consents["ask"]:
-            typer.echo(f"  pedirían consentimiento: {', '.join(consents['ask'])}")
-        typer.secho("✓ evaluación OK (dry-run: no se instaló nada)",
+            typer.echo(f"  would ask for consent: {', '.join(consents['ask'])}")
+        typer.secho("✓ evaluation OK (dry-run: nothing was installed)",
                     fg=typer.colors.GREEN)
         return
 
     granted = []
     for p in consents["ask"]:
-        if yes or typer.confirm(f"  ¿Conceder permiso '{p}'?", default=False):
+        if yes or typer.confirm(f"  Grant permission '{p}'?", default=False):
             granted.append(p)
 
     try:
@@ -213,41 +213,41 @@ def install(package: Path = typer.Argument(..., help="Paquete .mira"),
                                    installed_models=loader.ollama_models())
     except PackageError as e:
         _fail(str(e))
-    typer.secho(f"✓ instalada como persona '{r['persona_key']}' "
+    typer.secho(f"✓ installed as persona '{r['persona_key']}' "
                 f"({r['persona_file']})", fg=typer.colors.GREEN)
     v = r.get("voice")
     if v:
-        typer.echo(f"  voz: {v['voice_id']} → "
-                   + (v["model"] or "no encontrada en voices/ (se mantiene la actual)"))
+        typer.echo(f"  voice: {v['voice_id']} → "
+                   + (v["model"] or "not found in voices/ (keeping the current one)"))
     f = r.get("face")
     if f:
-        typer.echo("  cara: " + (f"estados PNG en {f['dir']}" if f["compatible"]
-                                 else "clips/visemes (renderer pendiente, se ignora)"))
+        typer.echo("  face: " + (f"PNG states in {f['dir']}" if f["compatible"]
+                                 else "clips/visemes (no renderer yet, ignoring)"))
     if r.get("tools"):
         typer.echo("  tools: " + ", ".join(
             f"{t}{'' if on else ' (off)'}" for t, on in r["tools"].items()))
     if r["denied"]:
-        typer.secho(f"  permisos denegados: {', '.join(r['denied'])}",
+        typer.secho(f"  denied permissions: {', '.join(r['denied'])}",
                     fg=typer.colors.YELLOW)
     if r["activated"]:
-        typer.echo("  activada en config.json"
+        typer.echo("  activated in config.json"
                    + ("" if r["model_set"] else
-                      f" (core_model NO cambiado: falta ollama pull {mo['model']})"))
-        typer.echo("  reinicia Mira para aplicar")
+                      f" (core_model NOT changed: needs ollama pull {mo['model']})"))
+        typer.echo("  restart Mira to apply")
     else:
-        typer.echo(f"  para activarla: \"persona\": \"{r['persona_key']}\" "
-                   f"en config.json (o --activate)")
+        typer.echo(f"  to activate it: \"persona\": \"{r['persona_key']}\" "
+                   f"in config.json (or --activate)")
 
 
 @app.command()
 def keyring():
-    """Lista las llaves públicas confiables del keyring local."""
+    """Lists the trusted public keys in the local keyring."""
     entries = signing.keyring_entries()
     if not entries:
-        typer.echo(f"keyring vacío ({signing.keyring_dir()})")
+        typer.echo(f"empty keyring ({signing.keyring_dir()})")
         return
     for e in entries.values():
         label, color = LEVEL_STYLE.get(e.get("level", "verified"),
                                        LEVEL_STYLE["verified"])
         typer.secho(f"{label:9}", fg=color, nl=False)
-        typer.echo(f" {e['key_id']}  {e.get('name', '?')}  (desde {e.get('added', '?')})")
+        typer.echo(f" {e['key_id']}  {e.get('name', '?')}  (since {e.get('added', '?')})")

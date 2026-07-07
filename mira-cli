@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# CLI del formato .mira — uso: ./mira-cli pack examples/nova -o nova.mira
-# (no hace cd: las rutas relativas se resuelven desde donde lo invoques)
+# CLI for the .mira format — usage: ./mira-cli pack examples/nova -o nova.mira
+# (does not cd: relative paths are resolved from wherever you invoke it)
 BASE_DIR="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$BASE_DIR/venv/bin/activate" ] && source "$BASE_DIR/venv/bin/activate"
 export PYTHONPATH="$BASE_DIR${PYTHONPATH:+:$PYTHONPATH}"
