@@ -187,6 +187,10 @@ def music_pump() -> None:
             pass
         finally:
             proc.kill()
+            try:
+                proc.wait(timeout=3)  # reap: kill() alone leaves a zombie
+            except Exception:
+                pass
         time.sleep(1.5)               # backoff, then re-check for a song
 
 
