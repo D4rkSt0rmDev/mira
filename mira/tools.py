@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
 import time
 from typing import Any, Callable
 
@@ -163,6 +164,13 @@ class ToolBox:
         try:
             import base64
             import cv2
+            # Downscale: the VLM's vision encoder cost grows with pixels and
+            # 640 px is plenty for a scene description (camera is 1920x1080).
+            h, w = frame.shape[:2]
+            scale = 640 / max(h, w)
+            if scale < 1:
+                frame = cv2.resize(frame, (int(w * scale), int(h * scale)),
+                                   interpolation=cv2.INTER_AREA)
             ok, jpg = cv2.imencode(".jpg", frame,
                                    [int(cv2.IMWRITE_JPEG_QUALITY), 85])
             if not ok:
@@ -184,17 +192,25 @@ class ToolBox:
                   "images": [b64]}],
                 model=vmodel, temperature=0.2, max_tokens=90)
             desc_en = ((msg or {}).get("content") or "").strip()
-        finally:
+        except Exception:
             if self.models:
-                self.models.ensure_core()   # brings the core back (anti-fragmentation)
-        if not desc_en:
-            return ToolResult(False, self._t("no pude describir la escena",
-                                             "I couldn't describe the scene"))
-        if self.lang == "en":
-            # The VLM already answers in English: no translation needed.
+                self.models.ensure_core()
+            raise
+        if not desc_en or self.lang == "en":
+            # No translation needed: restore the core in the background so the
+            # answer (or the failure) isn't stuck behind a ~30 s model load.
+            if self.models:
+                threading.Thread(target=self.models.ensure_core,
+                                 daemon=True).start()
+            if not desc_en:
+                return ToolResult(False, self._t("no pude describir la escena",
+                                                 "I couldn't describe the scene"))
             self.last_observation = f"scene: {desc_en}"
             return ToolResult(True, desc_en, desc_en)
-        # The VLM answers in English; the core brings it into Mira's Spanish.
+        # The VLM answers in English; the core brings it into Mira's Spanish,
+        # so here the core reload has to be waited on.
+        if self.models:
+            self.models.ensure_core()
         desc = self.llm.generate(
             f"Traduce al español, breve y natural, sin añadir nada:\n{desc_en}",
             system="Eres traductora. Devuelve SOLO la traducción.",

@@ -1,0 +1,13 @@
+# moondream with a cleaned-up prompt template.
+#
+# The stock `moondream` template in Ollama has a leading space before
+# "Question:" / "Answer:" which makes the model swallow the first 1-2 tokens
+# of every reply ("Passengers walk..." comes out as "ers walk...").
+# This template removes those spaces; nothing else changes.
+#
+# Install:  ollama create moondream-fixed -f scripts/moondream-fixed.Modelfile
+# Used by:  config.json -> llm.vision_model = "moondream-fixed"
+FROM moondream
+TEMPLATE """{{ if .Prompt }}Question: {{ .Prompt }}
+
+{{ end }}Answer:"""

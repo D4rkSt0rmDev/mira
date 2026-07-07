@@ -65,7 +65,14 @@ cd ~/mira
 ```
 
 Provided by the system already: Ollama (systemd service), the
-`llama3.2` + `nomic-embed-text` models, OpenCV+CUDA, TensorRT 10.3.
+`llama3.2` + `nomic-embed-text` + `moondream` models, OpenCV+CUDA, TensorRT 10.3.
+
+The scene-description VLM uses a patched template (the stock one truncates
+the start of every reply):
+
+```bash
+ollama create moondream-fixed -f scripts/moondream-fixed.Modelfile
+```
 
 ## Run
 
