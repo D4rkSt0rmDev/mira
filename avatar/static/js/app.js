@@ -355,6 +355,16 @@ function onEvent(ev) {
       $("song").textContent = ev.name ? `♪ ${ev.name}` : "";
       applyState();
       break;
+    // music pump (avatar server): the dance follows the actual song
+    case "musicRms":
+      animator?.setMusicRms(ev.v);
+      break;
+    case "beat":
+      animator?.onBeat(ev.v);
+      break;
+    case "tempo":
+      animator?.setTempo(ev.bpm);
+      break;
     // remote tuning without reloading: freezes gesture/emotion/viseme for captures
     // curl -d '{"t":"freeze","gest":"wave","p":0.55}' :8890/emit · {"t":"freeze","off":1}
     case "freeze": {

@@ -78,6 +78,11 @@ Mira after changing).
 - Inject events by hand to test:
   `curl -d '{"t":"gesture","v":"wave"}' http://127.0.0.1:8890/emit`
   (types: status/mouth/speak/emotion/gesture/heard/said/song — see server.py).
+- **Music pump** (in server.py, no Mira involved): while a `song` is active the
+  server taps the PulseAudio sink monitor with `parec` and emits `musicRms`
+  (~5 Hz energy), `beat` (detected onsets) and `tempo` (median BPM, folded to
+  70-180). The dance phase-locks to the real song. Test without Spotify:
+  emit a song event and `paplay` any rhythmic WAV to the output sink.
 
 ## What the procedural engine generates (`static/js/procedural.js`)
 
@@ -93,7 +98,7 @@ Mira after changing).
 | Gestures | full library in `gestures.js` (multi-track) | events + text |
 | Micro-gestures | automatic fidgets per state | internal scheduler |
 | Beats | arm/head emphasis on voice peaks | TTS energy |
-| Groove | dancing with 2 alternating styles | music_monitor |
+| Groove | 6 dance moves (sway/bob/twist/side-step/arms-up/arm-swing) rotating with crossfade; intensity follows the song's real energy, accents pop on detected beats, oscillators phase-locked to real onsets and estimated BPM | music_monitor + music pump (`musicRms`/`beat`/`tempo`) |
 | States | idle / listening / thinking / speaking / music / warmup | display.status |
 
 ### Gesture library (`static/js/gestures.js`)
