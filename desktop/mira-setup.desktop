@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mira Setup
+Comment=Configura a Mira: personas, voz, audio, servicios y diagnóstico
+Exec=/home/d4rkst0rm/mira/desktop/mira-setup.sh
+Icon=preferences-system
+Terminal=false
+Categories=Settings;Utility;
+StartupNotify=true

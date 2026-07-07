@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mira — avatar</title>
+<style>
+  :root { color-scheme: dark; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    background: radial-gradient(120% 90% at 50% 20%, #232a3d 0%, #12151f 60%, #0a0c12 100%);
+    font-family: system-ui, -apple-system, sans-serif;
+    color: #dfe4f0;
+  }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud {
+    position: fixed; inset: 0; pointer-events: none;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 18px;
+  }
+  #top { display: flex; align-items: center; gap: 10px; }
+  #status {
+    padding: 5px 14px; border-radius: 999px; font-size: 13px; letter-spacing: .4px;
+    background: rgba(20, 26, 40, .72); border: 1px solid rgba(130, 150, 200, .25);
+    backdrop-filter: blur(6px); transition: color .3s, border-color .3s;
+  }
+  #status.speaking  { color: #8ff0b4; border-color: rgba(90, 220, 150, .5); }
+  #status.listening { color: #8fd0ff; border-color: rgba(90, 170, 250, .5); }
+  #status.thinking  { color: #e8c98f; border-color: rgba(230, 190, 110, .5); }
+  #status.music     { color: #e59fd8; border-color: rgba(220, 130, 200, .5); }
+  #status.off       { color: #7a8199; }
+  #song { font-size: 12.5px; opacity: .75; overflow: hidden; white-space: nowrap;
+          text-overflow: ellipsis; max-width: 45vw; }
+  #fps { margin-left: auto; font-size: 11px; opacity: .45; font-variant-numeric: tabular-nums; }
+  #bottom { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .bubble {
+    max-width: min(680px, 86vw); padding: 9px 16px; border-radius: 14px;
+    font-size: 15px; line-height: 1.45; text-align: center;
+    background: rgba(18, 23, 36, .78); border: 1px solid rgba(130, 150, 200, .2);
+    backdrop-filter: blur(6px);
+    opacity: 0; transform: translateY(6px);
+    transition: opacity .35s, transform .35s;
+  }
+  .bubble.show { opacity: 1; transform: none; }
+  #heard { font-size: 13px; color: #9fb4d8; }
+  #said  { color: #eef1fa; }
+  #load {
+    position: fixed; inset: 0; display: flex; flex-direction: column; gap: 12px;
+    align-items: center; justify-content: center; font-size: 14px; color: #9aa3bd;
+    background: inherit; z-index: 5; transition: opacity .6s;
+  }
+  #load.gone { opacity: 0; pointer-events: none; }
+  #bar { width: 220px; height: 3px; border-radius: 2px; background: #232a3d; overflow: hidden; }
+  #bar > div { height: 100%; width: 0%; background: #7fa8f0; transition: width .2s; }
+  #drop {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(10, 14, 24, .8); z-index: 10; font-size: 18px; color: #cfe0ff;
+    border: 2px dashed rgba(130, 170, 250, .5); border-radius: 18px; margin: 14px;
+  }
+  body.dragging #drop { display: flex; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="hud">
+  <div id="top">
+    <div id="status" class="off">conectando…</div>
+    <div id="song"></div>
+    <div id="fps"></div>
+  </div>
+  <div id="bottom">
+    <div id="heard" class="bubble"></div>
+    <div id="said" class="bubble"></div>
+  </div>
+</div>
+<div id="load"><div>cargando a Mira…</div><div id="bar"><div></div></div></div>
+<div id="drop">suelta un .vrm para cambiar el modelo (solo esta sesión)</div>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./js/vendor/three.module.js",
+    "three/addons/": "./js/vendor/addons/",
+    "@pixiv/three-vrm": "./js/vendor/three-vrm.module.js"
+  }
+}
+</script>
+<script type="module" src="./js/app.js"></script>
+</body>
+</html>

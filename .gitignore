@@ -1,0 +1,17 @@
+venv/
+__pycache__/
+*.pyc
+data/*.sqlite
+data/*.npz
+data/self.json
+logs/*.log
+models/*.engine
+models/*.pt
+piper/
+voices/
+input.wav
+wake_clip.wav
+current_image.jpg
+data/.spotify_cache
+voices/es/
+.pytest_cache/

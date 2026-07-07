@@ -1,0 +1,17 @@
+[Unit]
+Description=Mira - agente autonomo local
+After=ollama.service network-online.target
+Wants=ollama.service
+
+[Service]
+Type=simple
+User=d4rkst0rm
+WorkingDirectory=/home/d4rkst0rm/mira
+ExecStart=/home/d4rkst0rm/mira/run.sh
+Restart=on-failure
+RestartSec=5
+# Percepcion de audio/camara requiere acceso a la sesion grafica/dispositivos:
+# ejecutar como servicio de usuario o anadir grupos audio/video segun hardware.
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+{
+  "traits": { "warmth": 0.7, "energy": 0.4, "playfulness": 0.5 },
+  "drives": { "social": 0.6, "curiosity": 0.8, "rest": 0.3 },
+  "homeostatic_initial": { "mood": 0.6, "energy": 0.7, "attention": 0.5 },
+  "decay_rates": { "mood": 0.02, "energy": 0.05 }
+}

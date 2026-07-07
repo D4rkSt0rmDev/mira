@@ -1,0 +1,30 @@
+{
+  "spec_version": "0.1",
+  "id": "com.phoebe.nova",
+  "name": "Nova",
+  "version": "1.0.0",
+  "description": "Compañera serena, orientada a foco y productividad.",
+  "author": {
+    "name": "Phoebe",
+    "publisher_key_id": null
+  },
+  "created": "2026-07-04T10:00:00Z",
+  "license": "CC-BY-4.0",
+  "model": {
+    "preferred": "qwen3:8b",
+    "fallbacks": ["qwen3:3b", "llama3.2:3b", "llama3.2:1b"],
+    "min_context": 2048
+  },
+  "requirements": {
+    "min_unified_memory_gb": 8,
+    "gpu_required": true,
+    "tier_min": "entry"
+  },
+  "components": {
+    "persona": true,
+    "voice": true,
+    "face": false,
+    "tools": true
+  },
+  "permissions": ["audio.record", "spotify.control"]
+}

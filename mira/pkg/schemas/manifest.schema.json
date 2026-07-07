@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "manifest.json de un paquete .mira (spec v0.1)",
+  "type": "object",
+  "required": ["spec_version", "id", "name", "version"],
+  "properties": {
+    "spec_version": { "type": "string", "pattern": "^\\d+\\.\\d+$" },
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)+$" },
+    "name": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$" },
+    "description": { "type": "string" },
+    "author": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "publisher_key_id": { "type": ["string", "null"] }
+      }
+    },
+    "created": { "type": "string" },
+    "license": { "type": "string" },
+    "model": {
+      "type": "object",
+      "required": ["preferred"],
+      "properties": {
+        "preferred": { "type": "string", "minLength": 1 },
+        "fallbacks": { "type": "array", "items": { "type": "string" } },
+        "min_context": { "type": "integer", "minimum": 512 }
+      }
+    },
+    "requirements": {
+      "type": "object",
+      "properties": {
+        "min_unified_memory_gb": { "type": "number", "minimum": 0 },
+        "gpu_required": { "type": "boolean" },
+        "tier_min": { "enum": ["entry", "pro"] }
+      }
+    },
+    "components": {
+      "type": "object",
+      "additionalProperties": { "type": "boolean" }
+    },
+    "permissions": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$" }
+    }
+  }
+}

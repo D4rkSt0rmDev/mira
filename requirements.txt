@@ -1,0 +1,15 @@
+# Núcleo cognitivo de Mira (venv con --system-site-packages para heredar
+# OpenCV+CUDA, TensorRT y numpy del sistema Jetson).
+# numpy DEBE quedar en 1.x: cv2/scipy/TensorRT del sistema Jetson están
+# compilados contra numpy 1.x; numpy 2.x rompe la visión. Pin estricto.
+numpy==1.26.4
+ollama>=0.3.0
+gtpyhop>=1.9.0
+ddgs>=9.0
+sounddevice>=0.4
+onnxruntime>=1.17
+openwakeword>=0.6
+# Percepción de audio (ASR). CTranslate2 trae wheels aarch64.
+faster-whisper>=1.0
+# Música por voz (Spotify Web API).
+spotipy>=2.24

@@ -1,0 +1,6 @@
+{
+  "tools": [
+    { "id": "spotify.control", "permission": "spotify.control", "enabled": true },
+    { "id": "calendar.read", "permission": "calendar.read", "enabled": false }
+  ]
+}

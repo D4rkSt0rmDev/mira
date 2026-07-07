@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "persona/personality.json de un paquete .mira (spec v0.1)",
+  "type": "object",
+  "properties": {
+    "traits": { "$ref": "#/$defs/unitMap" },
+    "drives": { "$ref": "#/$defs/unitMap" },
+    "homeostatic_initial": { "$ref": "#/$defs/unitMap" },
+    "decay_rates": {
+      "type": "object",
+      "additionalProperties": { "type": "number", "minimum": 0 }
+    }
+  },
+  "$defs": {
+    "unitMap": {
+      "type": "object",
+      "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1 }
+    }
+  }
+}
