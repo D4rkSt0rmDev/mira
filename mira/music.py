@@ -14,6 +14,7 @@ Needs a Spotify Premium account to control playback.
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 SCOPE = ("user-modify-playback-state user-read-playback-state "
@@ -304,17 +305,28 @@ class SpotifyPlayer:
         """Lowers the music volume (so Mira can be heard). Returns whether it ducked."""
         st = self.status()
         if st and st.get("is_playing"):
-            self._duck_prev = st.get("device_volume")
-            if self._duck_prev is None:
-                self._duck_prev = 100
+            # Don't clobber the saved volume if we're already ducked (e.g. two
+            # quick turns before the first unduck lands): the first snapshot
+            # is the real listening volume.
+            if getattr(self, "_duck_prev", None) is None:
+                self._duck_prev = st.get("device_volume") or 100
+            self._duck_level = to
             return self.set_volume(to)
         return False
 
     def unduck(self) -> None:
+        """Restores the music volume in a few steps (gentler than a jump)."""
         prev = getattr(self, "_duck_prev", None)
-        if prev is not None:
-            self.set_volume(prev)
-            self._duck_prev = None
+        if prev is None:
+            return
+        self._duck_prev = None
+        low = getattr(self, "_duck_level", 25)
+        steps = max(1, int(self.cfg.get("duck_restore_steps", 3)))
+        for i in range(1, steps + 1):
+            if not self.set_volume(round(low + (prev - low) * i / steps)):
+                break
+            if i < steps:
+                time.sleep(self.cfg.get("duck_restore_step_seconds", 0.4))
 
     def shuffle(self, on: bool = True) -> bool:
         if self._sp is None:

@@ -61,6 +61,22 @@ DEFAULTS: dict[str, Any] = {
         "¡Aww, me da vergüenza! Gracias.",
         "¿De verdad? ¡Qué ilusión!",
     ],
+    "morning_replies": [
+        "¡Buenos días! ¿Dormiste bien?",
+        "¡Buenos días! Hoy va a ser un buen día, lo presiento.",
+    ],
+    "goodnight_replies": [
+        "¡Descansa! Que sueñes bonito.",
+        "Buenas noches... aquí estaré cuando despiertes.",
+    ],
+    "whatdoing_replies": [
+        "Aquí, mirando el mundo con mi cámara y pensando en mis cosas.",
+        "Nada especial... esperando a que me cuentes algo.",
+    ],
+    "missed_you_replies": [
+        "¡Y yo a ti! Qué bueno que ya estás aquí.",
+        "¡Aww! Yo también te extrañé.",
+    ],
     "capabilities": ("Puedo charlar contigo, poner tu música, contarte la hora "
                      "y la fecha, mirar con mi cámara y decirte qué veo, buscar "
                      "cosas en internet y recordar lo que vivimos juntas."),
@@ -155,6 +171,10 @@ class Persona:
         self.whoami: str = _fmt([merged["whoami"]])[0]
         self.love_replies: list[str] = _fmt(merged["love_replies"])
         self.compliment_replies: list[str] = _fmt(merged["compliment_replies"])
+        self.morning_replies: list[str] = _fmt(merged["morning_replies"])
+        self.goodnight_replies: list[str] = _fmt(merged["goodnight_replies"])
+        self.whatdoing_replies: list[str] = _fmt(merged["whatdoing_replies"])
+        self.missed_you_replies: list[str] = _fmt(merged["missed_you_replies"])
         self.capabilities: str = _fmt([merged["capabilities"]])[0]
         self.conversation_starters: list[str] = _fmt(merged["conversation_starters"])
         self.curiosity_seeds: list[str] = merged["curiosity_seeds"]

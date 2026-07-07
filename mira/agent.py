@@ -200,6 +200,13 @@ class Mira:
         self.initiative_prob = self.cfg.loop.get("initiative_probability", 0.25)
         self._last_initiative_ts = 0.0
         self.duck_to = self.cfg.get("music", {}).get("duck_volume", 25)
+        # Chattiness between songs: probability of remarking on a mid-playlist
+        # transition, with a cooldown (a stop always gets the shuffle offer).
+        self._comment_prob = self.cfg.get("music", {}).get(
+            "comment_probability", 0.4)
+        self._comment_cooldown = self.cfg.get("music", {}).get(
+            "comment_cooldown_minutes", 8.0)
+        self._last_comment_ts = 0.0
         self.queue: asyncio.Queue[Event] = asyncio.Queue()
         self.running = True
         self._stop = threading.Event()   # cuts off blocking listening on shutdown
@@ -415,6 +422,9 @@ class Mira:
         if nwords > 6:
             return None
         core = re.sub(r"\bmira\b", "", t).strip()
+        # "Good morning" deserves a morning answer, not a generic hello.
+        if re.fullmatch(r"(muy )?buenos d[íi]as|good morning", core):
+            return random.choice(self.persona.morning_replies)
         if re.fullmatch(r"(hola|holi|buenas|hey|buenos d[íi]as|buenas tardes|"
                         r"buenas noches|qu[ée] onda|qu[ée] tal|"
                         r"hi|hello|hey there|good morning|good afternoon|good evening)",
@@ -424,8 +434,21 @@ class Mira:
                 return random.choice(self.persona.reunion_greetings)
             return random.choice(self.persona.greetings)
         if re.search(r"\b(c[óo]mo est[áa]s|qu[ée] tal est[áa]s|todo bien|"
-                     r"how are you|how('s| is) it going|you (ok|okay|good))\b", t):
+                     r"c[óo]mo te sientes|c[óo]mo (va|estuvo) tu d[íi]a|"
+                     r"how are you|how('s| is) it going|you (ok|okay|good)|"
+                     r"how (do you feel|are you feeling)|how('s| was) your day)\b", t):
             return random.choice(self.persona.howareyou)
+        # Going to sleep: a good-night send-off, not a generic goodbye.
+        if re.search(r"\b(me voy a dormir|ya me duermo|voy a dormir|hora de dormir|"
+                     r"i'm going to (bed|sleep)|going to bed|off to bed|"
+                     r"time for bed|bedtime)\b", t):
+            return random.choice(self.persona.goodnight_replies)
+        if re.search(r"\bqu[ée] (haces|est[áa]s haciendo|andas haciendo)\b|"
+                     r"\bwhat (are you|you) (doing|up to)\b|\bwhatcha doing\b", t):
+            return random.choice(self.persona.whatdoing_replies)
+        if re.search(r"\bte (extra[ñn][ée]|extra[ñn]aba|he extra[ñn]ado)\b|"
+                     r"\bi('ve)? missed you\b|\bmissed you\b", t):
+            return random.choice(self.persona.missed_you_replies)
         if re.fullmatch(r"(muchas )?gracias( mira)?( eh)?|thanks( mira)?|thank you( mira)?", t):
             return random.choice(self.persona.thanks_replies)
         if re.fullmatch(r"(adi[óo]s|hasta (luego|mañana|pronto)|chao|chau|"
@@ -1123,7 +1146,16 @@ class Mira:
                     ended = last
             if ended and ended["id"] not in commented:
                 commented.add(ended["id"])
-                await asyncio.to_thread(self._comment_on_song, ended)
+                still_playing = bool(st and st.get("is_playing"))
+                if not still_playing:
+                    # Playback actually stopped: offering to continue is useful.
+                    await asyncio.to_thread(self._comment_on_song, ended, True)
+                elif (random.random() < self._comment_prob
+                      and time.time() - self._last_comment_ts
+                          > self._comment_cooldown * 60):
+                    # Mid-playlist transition: brief remark, no question,
+                    # and only sometimes (commenting EVERY song got old fast).
+                    await asyncio.to_thread(self._comment_on_song, ended, False)
             # The avatar dances while something is playing and stops when paused/ended.
             if st and st.get("is_playing"):
                 if not last or last.get("id") != st.get("id"):
@@ -1149,23 +1181,49 @@ class Mira:
         ],
     }
 
-    def _comment_on_song(self, track: dict) -> None:
-        """Comments on the song that just ended and offers to keep shuffling."""
+    # Brief remarks for a mid-playlist transition: no question, the music
+    # keeps going on its own.
+    SONG_REMARKS = {
+        "es": [
+            "¡Qué bonita estuvo {name}!",
+            "Me encantó esa de {artist}.",
+            "Uy, {name} me gustó mucho.",
+            "Esa de {artist} estuvo preciosa.",
+        ],
+        "en": [
+            "Oh, {name} was lovely!",
+            "I really liked that one by {artist}.",
+            "Mmm, {name} was so good.",
+            "That {artist} song was beautiful.",
+        ],
+    }
+
+    def _comment_on_song(self, track: dict, offer_shuffle: bool = True) -> None:
+        """Comments on the song that just ended; optionally offers to keep going."""
         self.conversing.set()
+        ducked = False
         try:
             info = self._t(f"{track['name']} de {track['artist']}",
                           f"{track['name']} by {track['artist']}")
-            comments = self.SONG_COMMENTS.get(self.lang, self.SONG_COMMENTS["es"])
+            table = self.SONG_COMMENTS if offer_shuffle else self.SONG_REMARKS
+            comments = table.get(self.lang, table["es"])
             comment = random.choice(comments).format(
                 name=track["name"], artist=track["artist"])
-            self._shuffle_seed = track.get("id")
-            self._awaiting_shuffle = bool(self._shuffle_seed)
-            self._awaiting_shuffle_ts = time.time()
+            if offer_shuffle:
+                self._shuffle_seed = track.get("id")
+                self._awaiting_shuffle = bool(self._shuffle_seed)
+                self._awaiting_shuffle_ts = time.time()
+            else:
+                # The next track is already playing: duck it so she's heard.
+                ducked = self.music.duck(self.duck_to)
+            self._last_comment_ts = time.time()
             self.tools.call("speak", text=comment)
             self._remember(self._t(f"Terminó la canción {info}; comenté: {comment}",
                                   f"The song {info} ended; I commented: {comment}"),
                           kind="dialogue", source="self", salience=0.4)
         finally:
+            if ducked:
+                self.music.unduck()
             self.conversing.clear()
 
     async def _wake_up_sequence(self) -> None:
