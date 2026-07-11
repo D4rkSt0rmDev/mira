@@ -28,7 +28,7 @@ class ToolBox:
     """Tool dispatcher with memory/perception/voice injected."""
 
     def __init__(self, cfg, memory, perception, voice, llm, state, music=None,
-                 display=None, models=None):
+                 display=None, models=None, apps=None):
         self.cfg = cfg
         self.memory = memory
         self.perception = perception
@@ -38,6 +38,7 @@ class ToolBox:
         self.music = music
         self.display = display
         self.models = models          # ModelManager (swap core <-> VLM)
+        self.apps = apps or {}        # gcal / gmail / notion / discord bridges
         self.lang = cfg.get("language", "es")
         self.allow = set(cfg.get("safety", {}).as_dict().get("allowlist_tools", [])
                          if hasattr(cfg.get("safety", {}), "as_dict") else [])
@@ -60,6 +61,12 @@ class ToolBox:
             "next_music": self.next_music,
             "volume": self.volume,
             "describe_scene": self.describe_scene,
+            "calendar_events": self.calendar_events,
+            "calendar_add": self.calendar_add,
+            "check_email": self.check_email,
+            "notion_note": self.notion_note,
+            "notion_search": self.notion_search,
+            "discord_send": self.discord_send,
         }
 
     def _t(self, es: str, en: str) -> str:
@@ -89,6 +96,13 @@ class ToolBox:
     # ------------------------------------------------------------------
     # Primitives
     # ------------------------------------------------------------------
+    # Words that mean the query is about NOW -> the news backend has fresher
+    # snippets than the web index for these.
+    _FRESH_RE = (r"\b(hoy|ahora|últim[oa]s?|noticias?|esta semana|actualidad|"
+                 r"precio|clima|tiempo (en|de)|resultado|marcador|"
+                 r"today|now|latest|news|this week|current|price|weather|score|"
+                 r"20\d\d)\b")
+
     def web_search(self, query: str = "", **_) -> ToolResult:
         if not self.cfg.tools.get("web_search_enabled", True):
             return ToolResult(False, self._t("búsqueda web deshabilitada",
@@ -109,24 +123,58 @@ class ToolBox:
             except Exception:
                 return ToolResult(False, self._t("librería de búsqueda no instalada",
                                                  "search library not installed"))
-        try:
+        # Region matched to the language gives far better snippets for Spanish
+        # queries; overridable via tools.web_region in config.json.
+        region = self.cfg.tools.get("web_region", None) or \
+            ("es-es" if self.lang == "es" else "wt-wt")
+        import re as _re
+        fresh = bool(_re.search(self._FRESH_RE, query.lower()))
+
+        def _run(kind: str) -> list[dict]:
             try:
                 ddgs = DDGS(timeout=6)       # avoids hanging on slow DNS/network
             except TypeError:
                 ddgs = DDGS()
             with ddgs:
-                results = list(ddgs.text(query, region="wt-wt", max_results=3))
-            if not results:
-                return ToolResult(True, self._t(f"sin resultados para '{query}'",
-                                                f"no results for '{query}'"), [])
-            top = results[0]
-            body = top.get("body") or top.get("snippet") or ""
-            summary = f"'{query}': {top.get('title','')} — {body[:280]}"
-            self.last_observation = summary
-            return ToolResult(True, summary, results)
-        except Exception as e:
-            return ToolResult(False, self._t(f"sin conexión para buscar ({str(e)[:60]})",
-                                             f"no connection to search ({str(e)[:60]})"))
+                fn = getattr(ddgs, kind, None) or ddgs.text
+                return list(fn(query, region=region, max_results=5))
+
+        results, last_err = [], None
+        # news first for time-sensitive queries; one retry on the other backend.
+        for kind in (("news", "text") if fresh else ("text", "news")):
+            try:
+                results = _run(kind)
+            except Exception as e:
+                last_err = e
+                time.sleep(1.0)
+                continue
+            if results:
+                break
+        if not results:
+            if last_err is not None:
+                return ToolResult(False, self._t(
+                    f"sin conexión para buscar ({str(last_err)[:60]})",
+                    f"no connection to search ({str(last_err)[:60]})"))
+            return ToolResult(True, self._t(f"sin resultados para '{query}'",
+                                            f"no results for '{query}'"), [])
+        # Combine the top snippets: one source used to give thin, one-sided
+        # answers; three give the LLM something to actually reason over.
+        parts, seen = [], set()
+        for r in results:
+            body = (r.get("body") or r.get("snippet") or "").strip()
+            title = (r.get("title") or "").strip()
+            key = title.lower()[:40]
+            if not body or key in seen:
+                continue
+            seen.add(key)
+            parts.append(f"{title}: {body[:200]}")
+            if len(parts) >= 3:
+                break
+        summary = f"'{query}' → " + " || ".join(parts) if parts else \
+            self._t(f"sin resultados útiles para '{query}'",
+                    f"no useful results for '{query}'")
+        self.last_observation = summary[:600]
+        return ToolResult(True, summary[:600], results)
 
     def capture_frame(self, **_) -> ToolResult:
         frame = self.perception.capture_frame() if self.perception else None
@@ -353,6 +401,82 @@ class ToolBox:
         ok, msg = self.music.next_track()
         return ToolResult(ok, msg)
 
+    # --- App integrations (Google Calendar / Gmail / Notion / Discord) ---
+    def _app(self, name: str):
+        app = self.apps.get(name)
+        return app if (app is not None and app.available) else None
+
+    def calendar_events(self, when: str = "today", **_) -> ToolResult:
+        gcal = self._app("gcal")
+        if gcal is None:
+            return ToolResult(False, self._t(
+                "no tengo acceso a tu calendario; conéctalo en el panel (Apps)",
+                "I don't have calendar access; connect it in the panel (Apps)"))
+        when = when if when in ("today", "tomorrow", "week") else "today"
+        ok, msg = gcal.events(when)
+        if ok:
+            self.last_observation = msg
+        return ToolResult(ok, msg)
+
+    def calendar_add(self, title: str = "", when: str = "", **_) -> ToolResult:
+        gcal = self._app("gcal")
+        if gcal is None:
+            return ToolResult(False, self._t(
+                "no tengo acceso a tu calendario; conéctalo en el panel (Apps)",
+                "I don't have calendar access; connect it in the panel (Apps)"))
+        if not (title or "").strip():
+            return ToolResult(False, self._t("¿qué evento apunto?",
+                                             "what event should I add?"))
+        ok, msg = gcal.add_event(title, when)
+        return ToolResult(ok, msg)
+
+    def check_email(self, **_) -> ToolResult:
+        gmail = self._app("gmail")
+        if gmail is None:
+            return ToolResult(False, self._t(
+                "no tengo acceso a tu correo; conéctalo en el panel (Apps)",
+                "I don't have email access; connect it in the panel (Apps)"))
+        ok, msg = gmail.unread_summary()
+        if ok:
+            self.last_observation = msg
+        return ToolResult(ok, msg)
+
+    def notion_note(self, text: str = "", todo: bool = False, **_) -> ToolResult:
+        notion = self._app("notion")
+        if notion is None:
+            return ToolResult(False, self._t(
+                "Notion no está conectado; conéctalo en el panel (Apps)",
+                "Notion isn't connected; connect it in the panel (Apps)"))
+        ok, msg = notion.add_note(text, todo=bool(todo))
+        return ToolResult(ok, msg)
+
+    def notion_search(self, query: str = "", **_) -> ToolResult:
+        notion = self._app("notion")
+        if notion is None:
+            return ToolResult(False, self._t(
+                "Notion no está conectado; conéctalo en el panel (Apps)",
+                "Notion isn't connected; connect it in the panel (Apps)"))
+        ok, msg = notion.search(query)
+        if ok:
+            self.last_observation = msg
+        return ToolResult(ok, msg)
+
+    def discord_send(self, text: str = "", **_) -> ToolResult:
+        bridge = self._app("discord")
+        if bridge is None:
+            return ToolResult(False, self._t(
+                "Discord no está conectado; conéctalo en el panel (Apps)",
+                "Discord isn't connected; connect it in the panel (Apps)"))
+        text = (text or "").strip()
+        if not text:
+            return ToolResult(False, self._t("nada que enviar", "nothing to send"))
+        if bridge.send_dm(text):
+            return ToolResult(True, self._t(f"te lo mandé por Discord: {text[:60]}",
+                                            f"sent it to you on Discord: {text[:60]}"))
+        return ToolResult(False, self._t(
+            "no pude mandarlo (¿owner_id configurado y bot conectado?)",
+            "couldn't send it (owner_id set and bot connected?)"))
+
     # ------------------------------------------------------------------
     # Schema for the LLM's function-calling (main subset)
     # ------------------------------------------------------------------
@@ -377,6 +501,24 @@ class ToolBox:
                                    "Run a calculation in Python (sandboxed)."),
                            {"code": {"type": "string"}}, ["code"]),
         }
+        # Only advertise app tools that are actually connected: every extra
+        # tool in the schema costs the 1B brain accuracy and context.
+        if self._app("gcal"):
+            specs["calendar_events"] = (
+                self._t("Lee la agenda del calendario.", "Read the calendar agenda."),
+                {"when": {"type": "string", "enum": ["today", "tomorrow", "week"]}}, [])
+            specs["calendar_add"] = (
+                self._t("Crea un evento o recordatorio en el calendario.",
+                        "Create a calendar event or reminder."),
+                {"title": {"type": "string"}, "when": {"type": "string"}}, ["title"])
+        if self._app("gmail"):
+            specs["check_email"] = (
+                self._t("Mira si hay correos sin leer.", "Check for unread emails."),
+                {}, [])
+        if self._app("notion"):
+            specs["notion_note"] = (
+                self._t("Apunta una nota en Notion.", "Write a note in Notion."),
+                {"text": {"type": "string"}}, ["text"])
         out = []
         for name, (desc, props, req) in specs.items():
             if self.allow and name not in self.allow:

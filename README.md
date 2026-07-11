@@ -49,11 +49,16 @@ and persistent memory.
 | `model_manager.py` | Model load/unload against IOVA fragmentation (§1.4, §6.2) |
 | `agent.py` | Async SENSE→THINK→ACT→LEARN loop (§4.4) |
 | `pkg/` | `.mira` personality package format + `~/.mira` runtime home (docs/PACKAGE_FORMAT.md) |
+| `integrations/` | Google Calendar/Gmail, Notion, Discord bridge (docs/INTEGRATIONS.md) |
 | `avatar/` + `panel/` | VRM avatar (port 8890) and web control panel (port 8888) |
 
+App integrations (calendar, email, notes, chatting with Mira from Discord)
+connect from the panel's **Apps** tab — guided wizards, no manual token
+juggling. See `docs/INTEGRATIONS.md`.
+
 Docs live in `docs/`: `AVATAR.md`, `PANEL.md`, `PERSONAS.md`,
-`PACKAGE_FORMAT.md`, `OPTIMIZATION_LOG.md`, `SPOTIFY_SETUP.md`,
-`SPOTIFY_AUTH.md`, `mira-format-spec.md`.
+`INTEGRATIONS.md`, `PACKAGE_FORMAT.md`, `OPTIMIZATION_LOG.md`,
+`SPOTIFY_SETUP.md`, `SPOTIFY_AUTH.md`, `mira-format-spec.md`.
 
 ## Install
 
