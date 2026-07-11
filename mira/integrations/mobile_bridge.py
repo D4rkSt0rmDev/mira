@@ -161,6 +161,15 @@ class MobileBridge:
             })
             return
 
+        if kind == "say":
+            # Speak out loud at home with her REAL current voice (the panel's
+            # /api/speak is always Piper; this goes through the live engine).
+            text = str(data.get("text", "")).strip()[:400]
+            if text:
+                await asyncio.to_thread(self.agent.voice.say, text)
+            await ws.send_json({"type": "said", "ok": bool(text)})
+            return
+
         if kind == "ping":
             await ws.send_json({"type": "pong"})
             return

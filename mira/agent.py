@@ -716,11 +716,31 @@ class Mira:
             q.put(None)
 
         threading.Thread(target=producer, daemon=True).start()
+
+        # Kokoro synthesizes at ~0.8x realtime on this CPU: a middle stage
+        # renders sentence N+1 WHILE N is sounding, so back-to-back sentences
+        # play without the synthesis gap in between. Piper streams by itself.
+        pipelined = self.voice.ok and getattr(self.voice, "_kokoro", None)
+        src = q
+        if pipelined:
+            q2: _queue.Queue = _queue.Queue()
+
+            def synther():
+                while True:
+                    sent = q.get()
+                    if sent is None:
+                        q2.put(None)
+                        break
+                    q2.put((sent, self.voice.synth_pcm(sent)))
+
+            threading.Thread(target=synther, daemon=True).start()
+            src = q2
+
         parts: list[str] = []
         said_filler = False
         while True:
             try:
-                item = q.get(timeout=2.0 if not (parts or said_filler) else 60.0)
+                item = src.get(timeout=2.0 if not (parts or said_filler) else 60.0)
             except _queue.Empty:
                 if not parts and not said_filler:
                     said_filler = True
@@ -729,13 +749,20 @@ class Mira:
                 break                       # the stream died: don't wait any longer
             if item is None:
                 break
+            if pipelined:
+                sent, audio = item
+            else:
+                sent, audio = item, None
             if len(parts) >= max_sentences:
                 continue                    # drain without speaking any more
-            parts.append(item)
-            print(f"[MIRA 🗣] {item}", flush=True)
+            parts.append(sent)
+            print(f"[MIRA 🗣] {sent}", flush=True)
             if self.display:
-                self.display.said(item)
-            self.voice.say(item)
+                self.display.said(sent)
+            if audio is not None:
+                self.voice.say_pcm(audio, sent)
+            else:
+                self.voice.say(sent)
         return " ".join(parts).strip()
 
     # ------------------------------------------------------------------
@@ -1570,6 +1597,14 @@ class Mira:
 
         # --- "Wake up" sequence: signal that she's ready ---
         await self._wake_up_sequence()
+
+        # Canned phrases (wake acks, fillers, music acks) render instantly
+        # once cached; warm them in the background so even the FIRST "Yes?
+        # tell me" doesn't pay Kokoro's synthesis time.
+        threading.Thread(target=self.voice.prewarm, daemon=True,
+                         args=([*self.persona.wake_acks,
+                                *self.persona.thinking_fillers,
+                                *self.persona.music_acks],)).start()
 
         # Perception (camera) + conversation (microphone) workers
         tasks = [asyncio.create_task(self.perception.run(self.queue))]

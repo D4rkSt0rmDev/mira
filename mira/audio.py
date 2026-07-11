@@ -77,12 +77,16 @@ class Voice:
         self._paplay = shutil.which("paplay")
         os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
         self._kokoro = None
+        self._synth_cache: dict[str, tuple[bytes, int]] = {}
         if self.engine == "kokoro":
             # model_cfg here is a Kokoro voice NAME (e.g. "af_bella"), not a
             # file path — Kokoro's voices are embeddings inside one shared
-            # model, unlike Piper's one-file-per-voice models.
+            # model, unlike Piper's one-file-per-voice models. Blends are
+            # allowed: "af_heart:0.5+jf_alpha:0.5" (weights optional).
             self.kokoro_voice = model_cfg or "af_bella"
             self.kokoro_speed = float(cfg.get("kokoro_speed", 1.0) or 1.0)
+            # Pitch shift in cents (100 = one semitone up); needs sox.
+            self.kokoro_pitch = int(cfg.get("kokoro_pitch", 0) or 0)
             have_tts = self._init_kokoro(cfg, resolve)
         else:
             have_tts = Path(self.piper_bin).exists() and self.model is not None
@@ -97,20 +101,88 @@ class Voice:
             print(f"[VOICE] TTS active, {self.engine} ({via})", flush=True)
 
     def _init_kokoro(self, cfg, resolve) -> bool:
-        """Lazily loads the Kokoro-82M ONNX model (heavier + slower than
-        Piper: whole-utterance synthesis, no streaming, ~10s to load the
-        model once and a couple seconds per reply on this CPU)."""
+        """Loads the Kokoro-82M ONNX model on CPU (fp16 file: ~20% faster
+        than fp32 there, same audible quality). RTF ≈ 0.7 is below realtime,
+        so the speak_streaming pipeline hides everything but the first
+        sentence.
+
+        `kokoro_provider: "cuda"` opts into the iGPU (RTF ≈ 0.2) — but on
+        this 8GB UNIFIED-memory board the ~1GB it takes comes straight out
+        of Ollama's budget and pushed the LLM half onto the CPU (2026-07-10
+        saturation incident). The GPU belongs to the LLM; leave this "cpu"
+        unless the memory math changes."""
         model_path = resolve(cfg.get("kokoro_model", "models/kokoro/kokoro-v1.0.onnx"))
         voices_path = resolve(cfg.get("kokoro_voices", "models/kokoro/voices-v1.0.bin"))
         if not (Path(model_path).exists() and Path(voices_path).exists()):
             return False
         try:
-            from kokoro_onnx import Kokoro
-            self._kokoro = Kokoro(model_path, voices_path)
+            self._kokoro = (self._kokoro_cuda(model_path, voices_path)
+                            if cfg.get("kokoro_provider", "cpu") == "cuda"
+                            else None)
+            if self._kokoro is None:
+                self._kokoro = self._kokoro_cpu(model_path, voices_path)
+            self._kokoro_style = self._parse_voice_spec(self.kokoro_voice)
+            # One tiny synth now: pays kernel/thread-pool warmup during
+            # startup instead of on the first real greeting.
+            self._kokoro.create("Hi.", voice=self._kokoro_style,
+                                speed=self.kokoro_speed, lang="en-us")
             return True
         except Exception as e:
             print(f"[VOICE] Kokoro load failed: {e}", flush=True)
             return False
+
+    def _kokoro_cpu(self, model_path: str, voices_path: str):
+        """CPU session capped at 4 threads: t4 ≈ t6 for this model, and the
+        two spare cores keep the ASR/agent responsive while she speaks."""
+        import onnxruntime as ort
+        from kokoro_onnx import Kokoro
+        ort.set_default_logger_severity(3)   # scatter-nd warning is benign
+        so = ort.SessionOptions()
+        so.log_severity_level = 3
+        so.intra_op_num_threads = 4
+        sess = ort.InferenceSession(model_path, so,
+                                    providers=["CPUExecutionProvider"])
+        print("[VOICE] Kokoro on CPU (4 threads)", flush=True)
+        return Kokoro.from_session(sess, voices_path)
+
+    def _kokoro_cuda(self, model_path: str, voices_path: str):
+        """Kokoro on the iGPU (opt-in), or None if CUDA isn't working. The
+        arena is capped so a synthesis burst can't crowd out Ollama."""
+        try:
+            import onnxruntime as ort
+            from kokoro_onnx import Kokoro
+            if "CUDAExecutionProvider" not in ort.get_available_providers():
+                return None
+            ort.set_default_logger_severity(3)
+            so = ort.SessionOptions()
+            so.log_severity_level = 3
+            cuda_opts = {"gpu_mem_limit": 1024 * 1024 * 1024,
+                         "arena_extend_strategy": "kSameAsRequested"}
+            sess = ort.InferenceSession(
+                model_path, so,
+                providers=[("CUDAExecutionProvider", cuda_opts),
+                           "CPUExecutionProvider"])
+            if sess.get_providers()[0] != "CUDAExecutionProvider":
+                return None
+            print("[VOICE] Kokoro on the Orin iGPU (CUDA)", flush=True)
+            return Kokoro.from_session(sess, voices_path)
+        except Exception as e:
+            print(f"[VOICE] Kokoro CUDA unavailable ({e}); using CPU", flush=True)
+            return None
+
+    def _parse_voice_spec(self, spec: str):
+        """A plain voice name passes through; "name:w+name:w" builds a blended
+        style vector (weights default to equal and are normalized)."""
+        if "+" not in spec:
+            return spec
+        parts = []
+        for item in spec.split("+"):
+            name, _, w = item.strip().partition(":")
+            parts.append((name.strip(), float(w) if w else 1.0))
+        total = sum(w for _, w in parts) or 1.0
+        style = sum(self._kokoro.get_voice_style(n) * (w / total)
+                    for n, w in parts)
+        return style
 
     def say(self, text: str) -> None:
         text = _clean(text)
@@ -204,23 +276,82 @@ class Voice:
                 except Exception:
                     pass
 
-    def _say_kokoro(self, text: str) -> None:
-        """Kokoro (in-process ONNX) -> [chunk pump + RMS for the avatar] -> paplay.
+    def synth_pcm(self, text: str) -> tuple[bytes, int] | None:
+        """Kokoro synthesis only (no playback): returns (s16le pcm, rate) or
+        None. Thread-safe against playback, so a caller can synthesize the
+        NEXT sentence while the current one is still sounding (speak_streaming
+        does exactly that — it's what hides the ~0.8 RTF of this CPU).
 
-        Unlike Piper's raw pipe, Kokoro synthesizes the whole utterance before
-        returning (no incremental streaming), so there's a few seconds of
-        silence before the first sound. Playback and avatar lip-sync chunking
-        work the same way as _say_paplay once the audio is ready.
-        """
-        from .avatar_client import avatar
+        Short texts are cached: canned persona phrases (fillers, wake acks,
+        greetings) come out instantly after their first use."""
+        if self._kokoro is None:
+            return None
+        cache_key = text if len(text) <= 80 else None
+        if cache_key and cache_key in self._synth_cache:
+            return self._synth_cache[cache_key]
         try:
             samples, sr = self._kokoro.create(
-                text, voice=self.kokoro_voice, speed=self.kokoro_speed,
+                text, voice=self._kokoro_style, speed=self.kokoro_speed,
                 lang="en-us")
         except Exception as e:
             print(f"[VOICE] Kokoro synth error: {e}", flush=True)
-            return
+            return None
         pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
+        if self.kokoro_pitch:
+            pcm = self._pitch_shift(pcm, sr)
+        if cache_key and len(self._synth_cache) < 64:
+            self._synth_cache[cache_key] = (pcm, sr)
+        return pcm, sr
+
+    def _pitch_shift(self, pcm: bytes, sr: int) -> bytes:
+        """Raises/lowers pitch by kokoro_pitch cents without changing tempo
+        (sox). On any failure the original audio comes back unmodified."""
+        sox = shutil.which("sox")
+        if not sox:
+            return pcm
+        try:
+            fmt = ["-t", "raw", "-r", str(sr), "-e", "signed",
+                   "-b", "16", "-c", "1"]
+            p = subprocess.run([sox, *fmt, "-", *fmt, "-",
+                                "pitch", str(self.kokoro_pitch)],
+                               input=pcm, capture_output=True, timeout=30)
+            return p.stdout if p.returncode == 0 and p.stdout else pcm
+        except Exception:
+            return pcm
+
+    def prewarm(self, texts: list[str]) -> None:
+        """Pre-synthesizes short canned phrases into the cache (call from a
+        background thread at startup; a no-op for Piper, which is fast)."""
+        if self._kokoro is None:
+            return
+        for t in texts:
+            t = _clean(t)
+            if t and len(t) <= 80 and t not in self._synth_cache:
+                self.synth_pcm(t)
+
+    def say_pcm(self, audio: tuple[bytes, int], text: str) -> None:
+        """Plays already-synthesized audio with the same locking, self-hearing
+        guard and avatar lip-sync as say()."""
+        if not self.ok:
+            return
+        with self._lock:
+            self.speaking.set()
+            try:
+                self._play_lipsync(audio[0], audio[1], text)
+            finally:
+                time.sleep(0.3)
+                self.speaking.clear()
+
+    def _say_kokoro(self, text: str) -> None:
+        """Kokoro (in-process ONNX) -> [chunk pump + RMS for the avatar] -> paplay."""
+        audio = self.synth_pcm(text)
+        if audio is not None:
+            self._play_lipsync(audio[0], audio[1], text)
+
+    def _play_lipsync(self, pcm: bytes, sr: int, text: str) -> None:
+        """PCM -> paplay with the 40 ms chunk pump + RMS for the avatar's
+        mouth, same scheme as _say_paplay once the audio exists."""
+        from .avatar_client import avatar
         if self._paplay is None:
             self.play_pcm(pcm, sr)   # sounddevice fallback: no lip-sync chunking
             return
