@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -68,8 +69,12 @@ class Memory:
         self._conn.commit()
 
         # Parallel vector store: ids + embedding matrix (persisted as .npz).
+        # The lock keeps (ids, mat) coherent between the background memory
+        # writer thread and retrieval — an append mid-retrieve desyncs the
+        # similarity math ("shapes (759,) (760,)", 10-jul).
         self._ids: list[str] = []
         self._mat: np.ndarray | None = None
+        self._vec_lock = threading.Lock()
         self._load_vectors()
 
     # ------------------------------------------------------------------
@@ -88,23 +93,27 @@ class Memory:
 
     def _save_vectors(self) -> None:
         try:
-            mat = self._mat if self._mat is not None else np.zeros((0, 1), np.float32)
-            np.savez(self.vec_path, ids=np.array(self._ids, dtype=object), mat=mat)
+            with self._vec_lock:
+                mat = (self._mat if self._mat is not None
+                       else np.zeros((0, 1), np.float32))
+                ids = np.array(self._ids, dtype=object)
+            np.savez(self.vec_path, ids=ids, mat=mat)
         except Exception as e:
             print(f"[MEM] could not save vectors: {e}", flush=True)
 
     def _add_vector(self, mem_id: str, vec: np.ndarray) -> None:
         vec = vec.astype(np.float32).reshape(1, -1)
-        if self._mat is None or self._mat.shape[0] == 0:
-            self._mat = vec
-            self._ids = [mem_id]
-        else:
-            if vec.shape[1] != self._mat.shape[1]:
-                # Mismatched dimensions (e.g. the embedding model changed): resize.
-                d = self._mat.shape[1]
-                vec = _resize(vec, d)
-            self._mat = np.vstack([self._mat, vec])
-            self._ids.append(mem_id)
+        with self._vec_lock:
+            if self._mat is None or self._mat.shape[0] == 0:
+                self._mat = vec
+                self._ids = [mem_id]
+            else:
+                if vec.shape[1] != self._mat.shape[1]:
+                    # Mismatched dimensions (e.g. the embedding model changed): resize.
+                    d = self._mat.shape[1]
+                    vec = _resize(vec, d)
+                self._mat = np.vstack([self._mat, vec])
+                self._ids.append(mem_id)
 
     # ------------------------------------------------------------------
     # Writing
@@ -142,12 +151,15 @@ class Memory:
         by_id = {r["id"]: r for r in rows}
 
         scores: dict[str, float] = {}
-        if self._mat is not None and self._mat.shape[0] and query.strip():
+        # Coherent snapshot: the writer thread may append while we compute.
+        with self._vec_lock:
+            mat, ids = self._mat, list(self._ids)
+        if mat is not None and mat.shape[0] and query.strip():
             q = self.llm.embed(query).astype(np.float32)
-            q = _resize(q.reshape(1, -1), self._mat.shape[1]).reshape(-1)
+            q = _resize(q.reshape(1, -1), mat.shape[1]).reshape(-1)
             qn = np.linalg.norm(q) or 1.0
-            sims = (self._mat @ q) / (np.linalg.norm(self._mat, axis=1) * qn + 1e-8)
-            for idx, mem_id in enumerate(self._ids):
+            sims = (mat @ q) / (np.linalg.norm(mat, axis=1) * qn + 1e-8)
+            for idx, mem_id in enumerate(ids[:sims.shape[0]]):
                 if mem_id in by_id:
                     scores[mem_id] = float(sims[idx])
 
@@ -293,11 +305,13 @@ class Memory:
         return report
 
     def _forget_vectors(self, ids_to_drop: set[str]) -> None:
-        if self._mat is None or not self._ids:
-            return
-        keep = [i for i, mid in enumerate(self._ids) if mid not in ids_to_drop]
-        self._ids = [self._ids[i] for i in keep]
-        self._mat = self._mat[keep] if keep else None
+        with self._vec_lock:
+            if self._mat is None or not self._ids:
+                return
+            keep = [i for i, mid in enumerate(self._ids)
+                    if mid not in ids_to_drop]
+            self._ids = [self._ids[i] for i in keep]
+            self._mat = self._mat[keep] if keep else None
         self._save_vectors()
 
     def close(self) -> None:

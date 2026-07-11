@@ -8,6 +8,7 @@ the agent's loop.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from typing import Any, Callable
 
@@ -25,6 +26,11 @@ class LLM:
         self.core = cfg.core_model
         self.background = cfg.get("background_model", cfg.core_model)
         self.embed_model = cfg.get("embed_model", "nomic-embed-text")
+        # Cleared during a core<->vision swap: embeddings would RELOAD the
+        # embed model mid-swap (the memory writer runs in a background
+        # thread) and shove both LLMs half onto the CPU (10-jul incident).
+        self.swap_gate = threading.Event()
+        self.swap_gate.set()
         self.host = cfg.get("host", "http://127.0.0.1:11434")
         self.options = {
             "num_thread": cfg.get("num_thread", 6),
@@ -33,6 +39,12 @@ class LLM:
             "top_p": cfg.get("top_p", 0.9),
             "num_ctx": cfg.get("num_ctx", 4096),
         }
+        # Force every layer onto the iGPU: Ollama's free-memory estimate is
+        # conservative on unified memory and a "safe" split placement makes
+        # generation crawl at CPU speed (10-jul). warm_up falls back to
+        # letting Ollama decide if a forced load ever fails.
+        if cfg.get("force_gpu", True):
+            self.options["num_gpu"] = 999
         self.keep_alive = cfg.get("keep_alive", "10m")
         self._client = None
         if ollama is not None:
@@ -53,20 +65,39 @@ class LLM:
         except Exception:
             return False
 
-    def warm_up(self, model: str | None = None) -> bool:
+    def warm_up(self, model: str | None = None,
+                options: dict | None = None) -> bool:
         """Loads the model AND runs a minimal inference: an empty prompt only
         loaded weights, and the FIRST real inference used to pay ~5-8s of CUDA
-        kernel warm-up on the Jetson. Generating 1 token here pays that cost upfront."""
+        kernel warm-up on the Jetson. Generating 1 token here pays that cost
+        upfront. `options` must match the follow-up calls' options (num_ctx,
+        num_gpu...) or Ollama reloads the model on the first real request."""
         if self._client is None:
             return False
         model = model or self.core
+        opts = {"num_predict": 1,
+                **({"num_gpu": self.options["num_gpu"]}
+                   if "num_gpu" in self.options else {}),
+                **(options or {})}
         try:
-            self._client.generate(model=model, prompt="Hola",
-                                  options={"num_predict": 1},
+            self._client.generate(model=model, prompt="Hola", options=opts,
                                   keep_alive=self.keep_alive)
             return True
         except Exception as e:
             print(f"[LLM] warm_up failed ({model}): {e}", flush=True)
+            if opts.pop("num_gpu", None) is not None:
+                # A forced all-GPU load can fail when memory is truly tight:
+                # let Ollama place it however it fits rather than not at all.
+                try:
+                    self._client.generate(model=model, prompt="Hola",
+                                          options=opts,
+                                          keep_alive=self.keep_alive)
+                    print(f"[LLM] warm_up ok without forced GPU ({model})",
+                          flush=True)
+                    return True
+                except Exception as e2:
+                    print(f"[LLM] warm_up retry failed ({model}): {e2}",
+                          flush=True)
             return False
 
     def unload(self, model: str | None = None) -> None:
@@ -79,7 +110,40 @@ class LLM:
         except Exception:
             pass
 
+    def unload_embed(self) -> None:
+        """Unloads the embedding model (it can't `generate`, so it needs its
+        own endpoint). Frees ~400-700 MB before a VLM swap."""
+        if self._client is None:
+            return
+        try:
+            self._client.embeddings(model=self.embed_model, prompt="x",
+                                    keep_alive=0)
+        except Exception:
+            pass
+
+    def loaded_models(self) -> list[dict]:
+        """What Ollama has resident: [{name, size, size_vram}, ...]."""
+        if self._client is None:
+            return []
+        try:
+            r = self._client.ps()
+            models = r.get("models", r) if isinstance(r, dict) else r["models"]
+            return [{"name": m.get("name", m.get("model", "")),
+                     "size": int(m.get("size", 0)),
+                     "size_vram": int(m.get("size_vram", 0))} for m in models]
+        except Exception:
+            return []
+
     # ------------------------------------------------------------------
+    def _wait_swap(self, model: str) -> None:
+        """Core-model calls arriving DURING a vision swap wait for the core
+        to be back and verified on the GPU — asking Ollama for it mid-swap
+        loads it on top of the VLM and both crawl on the CPU (10-jul). The
+        vision model's own call must NOT wait: it runs while the gate is
+        closed by design."""
+        if model in (self.core, self.background):
+            self.swap_gate.wait(timeout=240)
+
     def chat(
         self,
         messages: list[dict],
@@ -88,16 +152,23 @@ class LLM:
         stream: bool = False,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        num_ctx: int | None = None,
+        num_gpu: int | None = None,
     ) -> dict:
         """Returns Ollama's `message` dict (possibly with `tool_calls`)."""
         if self._client is None:
             return {"role": "assistant", "content": ""}
         model = model or self.core
+        self._wait_swap(model)
         opts = dict(self.options)
         if temperature is not None:
             opts["temperature"] = temperature
         if max_tokens is not None:
             opts["num_predict"] = max_tokens
+        if num_ctx is not None:
+            opts["num_ctx"] = num_ctx
+        if num_gpu is not None:
+            opts["num_gpu"] = num_gpu
         kwargs: dict[str, Any] = dict(
             model=model, messages=messages, options=opts, keep_alive=self.keep_alive
         )
@@ -125,6 +196,7 @@ class LLM:
         if system:
             msgs.append({"role": "system", "content": system})
         msgs.append({"role": "user", "content": prompt})
+        self._wait_swap(model or self.core)
         opts = dict(self.options)
         if temperature is not None:
             opts["temperature"] = temperature
@@ -156,6 +228,9 @@ class LLM:
     # ------------------------------------------------------------------
     def embed(self, text: str) -> np.ndarray:
         """Semantic embedding. Deterministic fallback if there's no server."""
+        # A vision swap in progress owns the memory budget: wait it out
+        # instead of reloading the embed model on top of the VLM.
+        self.swap_gate.wait(timeout=240)
         if self._client is not None and text.strip():
             try:
                 r = self._client.embeddings(model=self.embed_model, prompt=text)

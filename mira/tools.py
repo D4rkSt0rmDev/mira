@@ -13,6 +13,8 @@ import threading
 import time
 from typing import Any, Callable
 
+from .model_manager import VISION_OPTS
+
 
 class ToolResult:
     def __init__(self, ok: bool, summary: str, data: Any = None):
@@ -238,7 +240,11 @@ class ToolBox:
                   "content": ("Describe this scene briefly in one or two "
                               "short sentences."),
                   "images": [b64]}],
-                model=vmodel, temperature=0.2, max_tokens=90)
+                model=vmodel, temperature=0.2, max_tokens=90,
+                # Must match ModelManager.VISION_OPTS or Ollama reloads the
+                # model between the warm-up and this call.
+                num_ctx=VISION_OPTS["num_ctx"],
+                num_gpu=VISION_OPTS["num_gpu"])
             desc_en = ((msg or {}).get("content") or "").strip()
         except Exception:
             if self.models:
