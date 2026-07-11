@@ -86,6 +86,7 @@
 </header>
 <nav>
   <button data-tab="control" class="sel">Control</button>
+  <button data-tab="apps">Apps</button>
   <button data-tab="doctor">Doctor</button>
   <button data-tab="logs">Logs</button>
   <button data-tab="config">Config</button>
@@ -102,6 +103,16 @@
     <input type="text" id="speaktext" value="Hi Phoebe, the panel works.">
     <button class="act primary" id="speakbtn">Speak</button>
   </div>
+</section>
+
+<section class="tab" id="tab-apps">
+  <div class="toolbar">
+    <span class="note">Connect apps so Mira can use them: music, calendar, email,
+    notes, and chatting with her from Discord. Follow each card's steps — the
+    panel handles the tokens for you. After connecting, restart Mira.</span>
+    <button class="act" id="appsrestart">Restart Mira</button>
+  </div>
+  <div id="appcards"></div>
 </section>
 
 <section class="tab" id="tab-doctor">
@@ -200,6 +211,160 @@ $("#speakbtn").onclick = async () => {
   toast(r.ok ? "Played through the USB speaker" : "Error: " + r.msg);
   $("#speakbtn").disabled = false;
 };
+
+/* ---------- apps (connection wizards) ---------- */
+const APPS = {
+  spotify: {
+    icon: "🎵", name: "Spotify", blurb: "music by voice and from Discord",
+    steps: r => [
+      `Open <a href="https://developer.spotify.com/dashboard" target="_blank">developer.spotify.com/dashboard</a> and click <b>Create app</b> (any name).`,
+      `In <b>Redirect URIs</b> paste exactly: <code>${r.spotify}</code> ${copyBtn(r.spotify)} and check the <b>Web API</b> box.`,
+      `Open your new app's settings and copy its <b>Client ID</b> and <b>Client secret</b> below, then hit Connect.`],
+    fields: [["client_id","Client ID"],["client_secret","Client secret"]],
+    oauth: true,
+  },
+  google: {
+    icon: "📅", name: "Google Calendar + Gmail", blurb: "agenda, reminders and unread mail",
+    steps: r => [
+      `Open <a href="https://console.cloud.google.com/projectcreate" target="_blank">console.cloud.google.com</a> and create a project (any name).`,
+      `Enable <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank">Calendar API</a> and <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank">Gmail API</a>.`,
+      `In <a href="https://console.cloud.google.com/auth/branding" target="_blank">OAuth consent</a>: External, and add your Gmail as a <b>test user</b>.`,
+      `In <a href="https://console.cloud.google.com/apis/credentials" target="_blank">Credentials</a> → Create credentials → OAuth client ID → type <b>Desktop app</b>. Copy the ID and secret below.`],
+    fields: [["client_id","Client ID"],["client_secret","Client secret"]],
+    extra: `<label style="color:var(--dim);font-size:13px"><input type="checkbox" id="google-gmail" checked> also connect Gmail (read-only)</label>`,
+    oauth: true,
+  },
+  notion: {
+    icon: "📝", name: "Notion", blurb: "she writes notes and to-dos for you",
+    steps: () => [
+      `Open <a href="https://www.notion.so/my-integrations" target="_blank">notion.so/my-integrations</a> → <b>New integration</b> (Internal). Copy the <b>secret</b> below.`,
+      `Open the Notion page where Mira should write, click <b>⋯ → Connections</b> and add your integration.`,
+      `Paste that page's link below (Share → Copy link) and hit Connect.`],
+    fields: [["token","Integration secret"],["page","Notes page link (optional)"]],
+  },
+  mobile: {
+    icon: "📱", name: "Mira Mobile", blurb: "her own phone app: chat, personas and settings",
+    steps: () => [
+      `Install <b>Tailscale</b> on this Jetson and on your phone (same account) so the app can reach Mira from anywhere.`,
+      `Hit <b>Generate pairing code</b> — you'll get the address and a one-time token.`,
+      `In the Mira app's first screen, enter that address and token. Then restart Mira below.`],
+    fields: [],
+    connectLabel: "Generate pairing code",
+  },
+  discord: {
+    icon: "💬", name: "Discord", blurb: "chat with Mira from Discord, anywhere",
+    steps: () => [
+      `Open <a href="https://discord.com/developers/applications" target="_blank">discord.com/developers/applications</a> → <b>New Application</b>.`,
+      `In the <b>Bot</b> tab: enable <b>Message Content Intent</b>, then <b>Reset Token</b> and copy it below.`,
+      `Hit Connect — an invite link appears; open it to add the bot to your server. Or just DM the bot: the first person to DM her becomes her owner.`],
+    fields: [["token","Bot token"],["owner_id","Your Discord user ID (optional)"]],
+  },
+};
+window.copyTxt = t => navigator.clipboard.writeText(t).then(() => toast("copied"));
+const copyBtn = t => `<button class="act" style="padding:1px 8px;font-size:11px" onclick="copyTxt('${t}')">copy</button>`;
+
+function appCard(key, st, redirects) {
+  const a = APPS[key];
+  const dot = st.connected ? "var(--ok)" : (st.configured ? "var(--warn)" : "var(--dim)");
+  const steps = a.steps(redirects).map(s => `<li>${s}</li>`).join("");
+  const fields = a.fields.map(([id, ph]) =>
+    `<input type="text" id="${key}-${id}" placeholder="${ph}" autocomplete="off"
+      style="flex:1;min-width:200px;background:var(--panel2);color:var(--text);
+      border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px">`).join("");
+  const invite = st.invite ? `<a class="act" style="text-decoration:none;padding:5px 12px;border:1px solid var(--line);border-radius:8px" href="${st.invite}" target="_blank">Invite bot to your server</a>` : "";
+  return `<div class="card" style="margin-bottom:12px">
+    <h3><span style="width:10px;height:10px;border-radius:50%;background:${dot};display:inline-block"></span>
+      ${a.icon} ${a.name} <span class="badge">${st.connected ? "connected" : st.configured ? "half-way" : "not connected"}</span></h3>
+    <div class="sub">${esc(st.detail || a.blurb)}</div>
+    <details ${st.connected ? "" : "open"}>
+      <summary style="cursor:pointer;color:var(--accent);font-size:13px">How to connect</summary>
+      <ol style="margin:8px 0 4px 20px;font-size:13px;color:var(--dim)">${steps}</ol>
+    </details>
+    <div class="btns" style="margin-top:8px">${fields}${a.extra || ""}</div>
+    <div class="btns" style="margin-top:8px">
+      <button class="act primary" data-paired="${key === "mobile" && st.configured ? 1 : ""}"
+        onclick="appConnect('${key}',this)">${a.connectLabel || "Connect"}</button>
+      ${invite}
+      <button class="act" onclick="appDisconnect('${key}',this)">Disconnect</button>
+    </div>
+    <div id="${key}-tokenbox" style="display:none;margin-top:8px"></div>
+    <div id="${key}-paste" style="display:none;margin-top:8px">
+      <div class="note">A tab opened for you to authorize. If after authorizing it shows
+      “can't reach this page”, copy that tab's address and paste it here:</div>
+      <div class="btns"><input type="text" id="${key}-pasteurl" placeholder="http://127.0.0.1:8888/oauth/..." style="flex:1;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px">
+      <button class="act" onclick="appPaste('${key}',this)">Finish</button></div>
+    </div>
+  </div>`;
+}
+
+async function refreshApps() {
+  if (!$("#tab-apps").classList.contains("sel")) return;
+  try {
+    const st = await api("/api/apps");
+    $("#appcards").innerHTML = ["mobile","spotify","google","notion","discord"]
+      .map(k => appCard(k, st[k], st.redirects)).join("");
+  } catch (e) { $("#appcards").innerHTML = `<div class="note">error: ${esc(String(e))}</div>`; }
+}
+window.appConnect = async (key, btn) => {
+  if (key === "mobile" && btn.dataset.paired &&
+      !confirm("Generate a NEW code? The phone will need to be paired again."))
+    return;
+  btn.disabled = true;
+  const body = {app: key};
+  APPS[key].fields.forEach(([id]) => body[id] = ($(`#${key}-${id}`)||{}).value || "");
+  if (key === "google") body.gmail = $("#google-gmail")?.checked ?? true;
+  const r = await api("/api/apps/connect", body);
+  btn.disabled = false;
+  if (!r.ok) return toast("Error: " + r.msg);
+  if (r.token) {              // mobile pairing: show the one-time code in place
+    const box = $(`#${key}-tokenbox`);
+    box.style.display = "block";
+    box.innerHTML = `<div class="note">Enter this in the phone app — the token
+      won't be shown again:</div>
+      <div class="btns" style="margin-top:6px">
+        <code>${esc(r.host || "?")}:${r.port}</code> ${copyBtn(r.host || "")}
+        <code>${esc(r.token)}</code> ${copyBtn(r.token)}
+      </div>`;
+    btn.dataset.paired = "1";
+    toast(r.msg || "pairing code ready");
+  } else if (r.auth_url) {    // OAuth apps: open the popup, offer paste fallback
+    window.open(r.auth_url, "_blank", "width=560,height=720");
+    $(`#${key}-paste`).style.display = "block";
+    pollApps(key);
+  } else {
+    toast(r.msg || "connected");
+    refreshApps();
+  }
+};
+window.appPaste = async (key, btn) => {
+  btn.disabled = true;
+  const r = await api("/api/apps/oauth_paste", {app: key, url: $(`#${key}-pasteurl`).value});
+  btn.disabled = false;
+  toast(r.ok ? r.msg : "Error: " + r.msg);
+  if (r.ok) refreshApps();
+};
+window.appDisconnect = async (key, btn) => {
+  btn.disabled = true;
+  const r = await api("/api/apps/disconnect", {app: key});
+  btn.disabled = false; toast(r.msg); refreshApps();
+};
+function pollApps(key) {       // watch for the callback landing on the panel
+  let n = 0;
+  const h = setInterval(async () => {
+    if (++n > 40) return clearInterval(h);
+    const st = await api("/api/apps");
+    if (st[key] && st[key].connected) {
+      clearInterval(h);
+      toast(APPS[key].name + " connected 🎉 — restart Mira to apply");
+      refreshApps();
+    }
+  }, 3000);
+}
+$("#appsrestart").onclick = async () => {
+  const r = await api("/api/service", {name: "mira.service", action: "restart"});
+  toast(r.ok ? "Mira restarted" : "Error: " + r.msg);
+};
+document.querySelector('[data-tab="apps"]').addEventListener("click", refreshApps);
 
 /* ---------- doctor ---------- */
 const ICON = {ok: "✅", warn: "⚠️", fail: "❌"};

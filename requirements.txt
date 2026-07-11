@@ -13,6 +13,12 @@ openwakeword>=0.6
 faster-whisper>=1.0
 # Voice-controlled music (Spotify Web API).
 spotipy>=2.24
+# App integrations (docs/INTEGRATIONS.md): Google/Notion use plain `requests`
+# (already pulled in by spotipy); Discord needs the bot library. The mobile
+# bridge (mira/integrations/mobile_bridge.py) uses aiohttp, which discord.py
+# already pulls in — pinned here so it survives a discord.py removal.
+discord.py>=2.3
+aiohttp>=3.9
 # English TTS voice (Kokoro-82M), used instead of Piper when language="en".
 # kokoro-onnx's declared numpy>=2.0.2 conflicts with the numpy 1.x pin above
 # and is NOT actually required at runtime: install with --no-deps, then

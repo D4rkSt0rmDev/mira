@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -16,6 +17,8 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
+
+import apps as apps_mod   # app-connection wizards (same folder)
 
 BASE = Path(__file__).resolve().parent.parent  # ~/mira
 CONFIG = BASE / "config.json"
@@ -158,7 +161,31 @@ def api_doctor() -> list[dict]:
                          "venv/bin/python", hint="./setup.sh"))
     tok = BASE / "data/.spotify_cache"
     checks.append(_check("Spotify token", tok.exists(), str(tok),
-                         hint="python scripts/spotify_login.py"))
+                         hint="connect it in the Apps tab"))
+
+    # App integrations (only flagged as warnings: they're optional)
+    integ = cfg.get("integrations", {})
+    g = integ.get("google", {})
+    if g.get("enabled"):
+        gt = BASE / "data/.google_token.json"
+        checks.append(_check("Google token", gt.exists(),
+                             str(gt) if gt.exists() else "enabled but not linked",
+                             hint="Apps tab → Google → Connect", warn=True))
+    n = integ.get("notion", {})
+    if n.get("enabled"):
+        checks.append(_check("Notion", bool(n.get("token")),
+                             "token set" + ("" if n.get("page_id")
+                                            else " · notes page NOT set"),
+                             hint="Apps tab → Notion", warn=True))
+    d = integ.get("discord", {})
+    if d.get("enabled"):
+        vpy2 = BASE / "venv/bin/python"
+        rc, out = sh([str(vpy2), "-c", "import discord; print(discord.__version__)"], 20)
+        checks.append(_check("Discord bridge", rc == 0 and bool(d.get("token")),
+                             f"discord.py {out.strip()}" if rc == 0
+                             else "discord.py not importable in the venv",
+                             hint="venv/bin/pip install 'discord.py>=2.3'",
+                             warn=True))
 
     # Persistent swap (Jul-2 gotcha: it was lost on reboot)
     m = meminfo()
@@ -292,6 +319,88 @@ def api_meta() -> dict:
     return {"personas": personas, "voices": voices, "logs": list(LOG_FILES)}
 
 
+def api_personas() -> dict:
+    """Installed personas with enough detail for a picker UI (panel/phone).
+    Language overlays (companera.en.json) are folded into their base key."""
+    cfg = load_config()
+    active = cfg.get("persona", "bmo")
+    out = []
+    for p in sorted((BASE / "personas").glob("*.json")):
+        if p.stem.endswith(".en") or p.stem.endswith(".es"):
+            continue   # language overlay of another persona, not a choice
+        try:
+            d = json.loads(p.read_text() or "{}")
+        except Exception:
+            continue
+        pkg = d.get("_package", {})
+        desc = (d.get("character_block") or "").strip()
+        desc = desc.replace("{name}", cfg.get("agent_name", "Mira"))
+        # First non-heading line of the character block reads like a summary.
+        lines = [ln.strip() for ln in desc.splitlines()
+                 if ln.strip() and not ln.startswith("#")]
+        if p.stem == "bmo" and not d:   # empty overlay = pure built-in default
+            lines = ["The playful built-in default personality."]
+        out.append({"key": p.stem,
+                    "name": pkg.get("name") or p.stem.replace("_", " ").title()
+                    .replace("Bmo", "BMO"),
+                    "desc": (lines[0][:140] if lines else ""),
+                    "trust": pkg.get("trust_level", ""),
+                    "version": pkg.get("version", ""),
+                    "active": p.stem == active})
+    if not any(e["key"] == "bmo" for e in out):   # bmo.json may be missing
+        out.insert(0, {"key": "bmo", "name": "BMO", "trust": "",
+                       "desc": "The playful built-in default personality.",
+                       "version": "", "active": active == "bmo"})
+    return {"personas": out, "active": active}
+
+
+def api_persona_set(key: str) -> dict:
+    """Switch the active persona and restart Mira so it takes effect (the
+    persona is baked into the agent at startup; there's no hot reload)."""
+    key = (key or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", key or ""):
+        return {"ok": False, "msg": "invalid persona key"}
+    if key != "bmo" and not (BASE / "personas" / f"{key}.json").exists():
+        return {"ok": False, "msg": f"persona '{key}' is not installed"}
+    cfg = load_config()
+    if cfg.get("persona") == key:
+        return {"ok": True, "restarted": False, "msg": f"'{key}' is already active"}
+    cfg["persona"] = key
+    save_config(cfg)
+    rc, _ = sh(["systemctl", "--user", "is-active", "mira.service"], 5)
+    if rc == 0:   # only bounce the agent if it was actually running
+        sh(["systemctl", "--user", "restart", "mira.service"], 30)
+        return {"ok": True, "restarted": True,
+                "msg": f"persona → {key}; Mira is restarting (chat will "
+                       "reconnect in ~1 min)"}
+    return {"ok": True, "restarted": False,
+            "msg": f"persona → {key}; will apply when Mira starts"}
+
+
+# Keys whose values must never leave the panel in plaintext.
+_SECRET_KEYS = ("token", "client_secret", "secret")
+_REDACTED = "***"
+
+
+def _redact(node):
+    """Deep-copies a config tree masking secret-named leaves."""
+    if isinstance(node, dict):
+        return {k: (_REDACTED if k in _SECRET_KEYS and isinstance(v, str) and v
+                    else _redact(v)) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_redact(v) for v in node]
+    return node
+
+
+def _unredact(new, old):
+    """Restores secrets a client round-tripped as '***' so a config save
+    based on the redacted GET body never wipes real credentials."""
+    if isinstance(new, dict) and isinstance(old, dict):
+        return {k: (old.get(k) if v == _REDACTED and k in _SECRET_KEYS
+                    else _unredact(v, old.get(k))) for k, v in new.items()}
+    return new
+
+
 def save_config(new_cfg: dict) -> None:
     json.dumps(new_cfg)  # validates that it's serializable
     shutil.copy2(CONFIG, CONFIG.with_suffix(".json.bak"))
@@ -343,6 +452,30 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, obj, code: int = 200) -> None:
         self._send(code, json.dumps(obj, ensure_ascii=False).encode())
 
+    def _authed(self) -> bool:
+        """Write routes stay open for home clients (loopback + private LAN,
+        today's behavior for the browser panel and the desktop app) but
+        require `Authorization: Bearer <integrations.mobile.token>` from
+        anywhere else — e.g. the phone app coming in over Tailscale, whose
+        100.64.0.0/10 range is deliberately NOT in the trusted list."""
+        try:
+            import ipaddress
+            ip = ipaddress.ip_address(self.client_address[0])
+            home = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12",
+                    "192.168.0.0/16")
+            if any(ip in ipaddress.ip_network(n) for n in home):
+                return True
+        except ValueError:
+            pass
+        token = (load_config().get("integrations", {})
+                 .get("mobile", {}).get("token", ""))
+        if not token:
+            return False   # no token yet -> nothing non-local may write
+        header = self.headers.get("Authorization", "")
+        given = header[7:] if header.startswith("Bearer ") else ""
+        import secrets as _secrets
+        return _secrets.compare_digest(given, token)
+
     def do_GET(self):
         url = urlparse(self.path)
         q = parse_qs(url.query)
@@ -358,10 +491,20 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(api_logs(q))
             elif url.path == "/api/meta":
                 self._json(api_meta())
+            elif url.path == "/api/personas":
+                self._json(api_personas())
             elif url.path == "/api/config":
-                self._json(load_config())
+                self._json(_redact(load_config()))
             elif url.path == "/api/audio":
                 self._json(api_audio())
+            elif url.path == "/api/apps":
+                self._json(apps_mod.api_apps_status())
+            elif url.path.startswith("/oauth/") and url.path.endswith("/callback"):
+                app = url.path.split("/")[2]
+                ok, msg = apps_mod.oauth_callback(app, q)
+                html = apps_mod.CALLBACK_HTML.format(
+                    icon="✅" if ok else "❌", msg=msg)
+                self._send(200, html.encode(), "text/html")
             else:
                 self._json({"error": "not found"}, 404)
         except Exception as e:
@@ -370,13 +513,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         url = urlparse(self.path)
         try:
+            if not self._authed():
+                self._json({"ok": False, "error": "unauthorized"}, 401)
+                return
             n = int(self.headers.get("Content-Length", 0))
             body = json.loads(self.rfile.read(n) or b"{}")
             if url.path == "/api/service":
                 self._json(api_service_action(body.get("name", ""),
                                               body.get("action", "")))
+            elif url.path == "/api/persona":
+                self._json(api_persona_set(body.get("key", "")))
             elif url.path == "/api/config":
-                save_config(body)
+                save_config(_unredact(body, load_config()))
                 self._json({"ok": True,
                             "msg": "saved (backup at config.json.bak); "
                                    "restart Mira to apply"})
@@ -387,6 +535,15 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/audio_volume":
                 self._json(api_audio_volume(body.get("kind", ""), body.get("name", ""),
                                             body.get("volume", 78)))
+            elif url.path == "/api/apps/connect":
+                self._json(apps_mod.api_apps_connect(body.get("app", ""), body))
+            elif url.path == "/api/apps/oauth_start":
+                self._json(apps_mod.api_oauth_start(body.get("app", "")))
+            elif url.path == "/api/apps/oauth_paste":
+                self._json(apps_mod.api_oauth_paste(body.get("app", ""),
+                                                    body.get("url", "")))
+            elif url.path == "/api/apps/disconnect":
+                self._json(apps_mod.api_apps_disconnect(body.get("app", "")))
             else:
                 self._json({"error": "not found"}, 404)
         except Exception as e:

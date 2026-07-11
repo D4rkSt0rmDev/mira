@@ -172,11 +172,13 @@ class Mira:
         self.voice = Voice(self.cfg.voice)
         self.ear = Ear(self.cfg.perception)
         self.music = self._init_music()
+        self.apps = self._init_apps()   # Google/Notion/Discord bridges
         self.display = Display()   # event hub -> avatar (the LCD was retired)
         self.models = ModelManager(self.llm)
         self.tools = ToolBox(self.cfg, self.memory, self.perception,
                              self.voice, self.llm, self.state, music=self.music,
-                             display=self.display, models=self.models)
+                             display=self.display, models=self.models,
+                             apps=self.apps)
         self.planner = Planner(self.llm, self.tools)
 
         self.tick_s = self.cfg.loop.get("tick_seconds", 10.0)
@@ -210,6 +212,7 @@ class Mira:
         self.queue: asyncio.Queue[Event] = asyncio.Queue()
         self.running = True
         self._stop = threading.Event()   # cuts off blocking listening on shutdown
+        self._turn_lock = threading.Lock()  # serializes remote turns vs Ollama
         self.conversing = threading.Event()  # pauses autonomous speech during a turn
         self._last_person_ts = 0.0       # last time someone was present
         self._last_seen = ""             # last camera description
@@ -272,6 +275,56 @@ class Mira:
         except Exception as e:
             print(f"[MUSIC] Spotify not initialized: {e}", flush=True)
             return None
+
+    def _init_apps(self) -> dict:
+        """External app bridges (docs/INTEGRATIONS.md). Each one is optional
+        and a failure to build one never blocks startup."""
+        apps: dict = {}
+        icfg = self.cfg.get("integrations", None)
+        icfg = icfg.as_dict() if hasattr(icfg, "as_dict") else (icfg or {})
+        g = icfg.get("google", {})
+        if g.get("enabled") and g.get("client_id"):
+            try:
+                from .integrations.google_auth import GoogleAuth
+                from .integrations.gcal import GoogleCalendar
+                from .integrations.gmail import Gmail
+                auth = GoogleAuth(g["client_id"], g.get("client_secret", ""),
+                                  resolve("data/.google_token.json"))
+                apps["gcal"] = GoogleCalendar(auth, g.get("calendar_id", "primary"),
+                                              self.lang)
+                if g.get("gmail_enabled", True):
+                    apps["gmail"] = Gmail(auth, self.lang)
+                print("[APPS] google: " +
+                      ("linked" if auth.authorized
+                       else "configured but NOT authorized (panel → Apps)"),
+                      flush=True)
+            except Exception as e:
+                print(f"[APPS] google not initialized: {e}", flush=True)
+        n = icfg.get("notion", {})
+        if n.get("enabled") and n.get("token"):
+            try:
+                from .integrations.notion import Notion
+                apps["notion"] = Notion(n["token"], n.get("page_id", ""), self.lang)
+                print("[APPS] notion: linked", flush=True)
+            except Exception as e:
+                print(f"[APPS] notion not initialized: {e}", flush=True)
+        d = icfg.get("discord", {})
+        if d.get("enabled") and d.get("token"):
+            try:
+                from .integrations.discord_bot import DiscordBridge
+                apps["discord"] = DiscordBridge(d, self)
+                print("[APPS] discord: bridge ready (connects on start)", flush=True)
+            except Exception as e:
+                print(f"[APPS] discord not initialized: {e}", flush=True)
+        m = icfg.get("mobile", {})
+        if m.get("enabled") and m.get("token"):
+            try:
+                from .integrations.mobile_bridge import MobileBridge
+                apps["mobile"] = MobileBridge(m, self)
+                print("[APPS] mobile: bridge ready (listens on start)", flush=True)
+            except Exception as e:
+                print(f"[APPS] mobile not initialized: {e}", flush=True)
+        return apps
 
     # ------------------------------------------------------------------
     # Voice music intent -> Spotify
@@ -395,6 +448,137 @@ class Mira:
             r"describe the (scene|room|surroundings)|"
             r"tell me (everything|all) you see|look carefully and (tell|describe)",
             t))
+
+    # ------------------------------------------------------------------
+    # App intents (calendar / email / Notion / Discord / explicit web search)
+    # ------------------------------------------------------------------
+    _CAL_WORDS = (r"(agenda|calendario|calendar|schedule|planes|plans|"
+                  r"eventos?|events?|reuni[óo]n(es)?|meetings?|citas?)")
+
+    def app_intent(self, text: str):
+        """Cheap matcher: returns (kind, payload) or None. Never calls tools —
+        `_one_shot_ready` uses it as a predicate; `handle_app_intent` executes.
+        Accepts ES and EN phrasing regardless of the active language."""
+        import re as _re
+        t = " " + text.lower().strip(" .,¿?¡!") + " "
+        # Notion search BEFORE web search ("busca X en notion").
+        m = _re.search(r"\b(?:busca|buscar|find|search)\b(.*)\ben (notion|mis notas|my notes)\b", t)
+        if m:
+            q = m.group(1).strip(" .,")
+            return ("notion_search", q) if q else None
+        # Explicit web search: "busca...", "googlea...", "look up...".
+        m = _re.search(r"\b(?:busca(?:me)?|b[úu]scame|googlea|investiga sobre|"
+                       r"investiga|search for|search|google|look up)\b(.+)", t)
+        if m:
+            q = _re.sub(r"\b(en internet|en la web|en google|online|"
+                        r"on the (internet|web)|por favor|porfa|please)\b", "",
+                        m.group(1)).strip(" .,¿?¡!")
+            if q:
+                return ("web_search", q)
+        # Calendar add: "recuérdame...", "agéndame...", "add to my calendar...".
+        m = _re.search(r"\b(?:recu[ée]rdame|remind me to|remind me|ag[ée]ndame|"
+                       r"ag[ée]nda|ap[úu]nta(?:me)? en (?:el|mi) calendario|"
+                       r"a[ñn]ade (?:al|a mi) calendario|pon en (?:el|mi) calendario|"
+                       r"add to (?:my|the) calendar|schedule|"
+                       r"crea un evento(?: de| para)?|create an event(?: for)?)\b(.+)", t)
+        if m:
+            rest = m.group(1).strip(" .,:;")
+            rest = _re.sub(r"^(que |to |de |el |la )", "", rest).strip()
+            if rest:
+                return ("calendar_add", rest)
+        # Calendar query: "qué tengo hoy", "what's on my calendar", "am I free...".
+        when = "today"
+        if _re.search(r"\bma[ñn]ana\b|\btomorrow\b", t):
+            when = "tomorrow"
+        elif _re.search(r"\b(esta )?semana\b|\b(this )?week\b", t):
+            when = "week"
+        if (_re.search(rf"\b(qu[ée]|what|cu[áa]les|which|tengo|do i have|hay|"
+                       rf"any|revisa|mira|check)\b.*\b{self._CAL_WORDS}\b", t)
+                or _re.search(rf"\b{self._CAL_WORDS}\b.*\b(hoy|ma[ñn]ana|semana|"
+                              rf"today|tomorrow|week)\b", t)
+                or _re.search(r"\bqu[ée] tengo (hoy|ma[ñn]ana|esta semana)\b|"
+                              r"\bdo i have anything\b|\bam i free\b|"
+                              r"\bestoy libre\b|\btengo algo (hoy|ma[ñn]ana)\b", t)):
+            return ("calendar_events", when)
+        # Email: "¿tengo correos nuevos?", "check my email".
+        if _re.search(r"\b(correos?|emails?|mails?|inbox|bandeja)\b", t) and \
+           _re.search(r"\b(nuev[oa]s?|sin leer|revisa|mira|checa|tengo|hay|lleg[óo]|"
+                      r"check|new|unread|any|got)\b", t):
+            return ("check_email", "")
+        # Notion to-do: "añade a la lista...", "add to my to-do list...".
+        m = _re.search(r"\b(?:a[ñn]ade|agrega|pon|apunta|add|put)\b(.*)\b"
+                       r"(?:a (?:la|mi) lista(?: de (?:tareas|pendientes|compras?))?|"
+                       r"to (?:my|the) (?:to.?do list|list|to.?dos))\b(.*)", t)
+        if m:
+            item = (m.group(1) + " " + m.group(2)).strip(" .,")
+            if item:
+                return ("notion_todo", item)
+        # Notion note: "apunta/anota X (en notion)". Without an explicit
+        # "notion"/"notas" mention, only when Notion IS connected (otherwise
+        # keep the old behavior: the phrase just goes to the LLM).
+        m = _re.search(r"\b(?:apunta(?:me)?|anota(?:me)?|toma nota de|"
+                       r"note down|write down|jot down|guarda en (?:notion|mis notas)|"
+                       r"save to (?:notion|my notes))\b(.+)", t)
+        if m:
+            note = _re.sub(r"\b(en|in) (notion|mis notas|my notes)\b", "",
+                           m.group(1)).strip(" .,:")
+            explicit = bool(_re.search(r"\b(notion|notas?|notes?)\b", t))
+            if note and (explicit or self.tools._app("notion")):
+                return ("notion_note", note)
+        # Discord DM to her person: "mándame X por discord".
+        m = _re.search(r"\b(?:m[áa]ndame|env[íi]ame|send me)\b(.*)\b"
+                       r"(?:por|en|a|on|to|via)\s+discord\b", t)
+        if m:
+            msg = m.group(1).strip(" .,")
+            return ("discord_send", msg or text)
+        return None
+
+    def handle_app_intent(self, text: str, ack=None) -> str | None:
+        """Executes a matched app intent and returns the reply text (spoken by
+        the mic path, sent as-is by Discord). `ack` runs before slow ops."""
+        hit = self.app_intent(text)
+        if hit is None:
+            return None
+        kind, payload = hit
+        if kind == "web_search":
+            if ack:
+                ack()
+            return self._answer_from_search(payload, text)
+        if kind == "calendar_add":
+            return self.tools.call("calendar_add", title=payload).summary
+        if kind == "calendar_events":
+            return self.tools.call("calendar_events", when=payload).summary
+        if kind == "check_email":
+            if ack:
+                ack()
+            return self.tools.call("check_email").summary
+        if kind == "notion_note":
+            return self.tools.call("notion_note", text=payload).summary
+        if kind == "notion_todo":
+            return self.tools.call("notion_note", text=payload, todo=True).summary
+        if kind == "notion_search":
+            return self.tools.call("notion_search", query=payload).summary
+        if kind == "discord_send":
+            return self.tools.call("discord_send", text=payload).summary
+        return None
+
+    def _answer_from_search(self, query: str, user_text: str) -> str:
+        """Web search + a short in-character answer grounded on the snippets."""
+        res = self.tools.call("web_search", query=query)
+        if not res.ok:
+            return res.summary
+        self._remember(res.summary, kind="observation", source="web_search",
+                       salience=0.5)
+        prompt = self._t(
+            f'Te pidió: "{user_text}".\nResultados de la web: {res.summary}\n'
+            f"Respóndele en 1-2 frases, con tu voz, basándote SOLO en los "
+            f"resultados. Si no responden a lo que pidió, dilo con honestidad.",
+            f'They asked you: "{user_text}".\nWeb results: {res.summary}\n'
+            f"Answer in 1-2 sentences, in your voice, based ONLY on the "
+            f"results. If they don't answer the question, say so honestly.")
+        reply = self.llm.generate(prompt, system=self.persona.chat_static,
+                                  temperature=0.4, max_tokens=120).strip()
+        return reply or res.summary
 
     def smalltalk_reply(self, text: str) -> str | None:
         """Pre-made, instant reply for very common phrases (no LLM).
@@ -756,7 +940,8 @@ class Mira:
         if self._awaiting_shuffle and (time.time() - self._awaiting_shuffle_ts) < 90:
             return True
         if (self.music_intent(tail) or self.volume_intent(tail)
-                or self.vision_intent(tail) or self.smalltalk_reply(tail)):
+                or self.vision_intent(tail) or self.smalltalk_reply(tail)
+                or self.app_intent(tail)):
             return True
         return len(tail.split()) >= 3      # full sentence -> answer directly
 
@@ -877,6 +1062,18 @@ class Mira:
                     {"up": "Louder!", "down": "A bit quieter",
                      "mute": "Muted", "unmute": "Sound's back!"}.get(action, "Okay"))
             self.tools.call("speak", text=reply)
+            return
+
+        # App / web intents: calendar, email, Notion, Discord, explicit search.
+        app_reply = self.handle_app_intent(
+            user_text,
+            ack=lambda: self.voice.say(
+                random.choice(self.persona.thinking_fillers)))
+        if app_reply:
+            self.tools.call("speak", text=app_reply)
+            self._remember(self._t(f"Le respondí: {app_reply}",
+                                  f"I replied: {app_reply}"),
+                          kind="dialogue", source="self", salience=0.4)
             return
 
         # Asking to describe the SCENE? -> one-off VLM (moondream, with swap).
@@ -1028,6 +1225,111 @@ class Mira:
             self.tools.call("speak", text=reply)
         self._remember(self._t(f"Le respondí: {reply}", f"I replied: {reply}"),
                       kind="dialogue", source="self", salience=0.4)
+
+    # ------------------------------------------------------------------
+    # Remote (text) conversation turn — Discord and future text channels.
+    # Same Mira: same persona, memory and state; just no TTS on this side.
+    # ------------------------------------------------------------------
+    def converse_remote(self, user_text: str, source: str = "discord",
+                        who: str = "") -> str:
+        with self._turn_lock:        # one conversation at a time on Ollama
+            now = time.time()
+            prev_talk = self.state.last_talk_ts
+            self._reunion_h = ((now - prev_talk) / 3600.0) if prev_talk else 0.0
+            self.state.last_talk_ts = now
+            evt = Event(kind="dialogue", text=user_text, entity=self.user_key,
+                        is_positive_social=True, salience=0.6, source=source)
+            self.state.on_event(evt)
+            self._remember(self._t(f"Me escribió por {source}: {user_text}",
+                                  f"They texted me on {source}: {user_text}"),
+                          kind="dialogue", source=source, salience=0.6)
+            self.display.heard(f"[{source}] {user_text}")
+            reply = self._remote_reply(user_text)
+            self._remember(self._t(f"Le respondí por {source}: {reply}",
+                                  f"I replied on {source}: {reply}"),
+                          kind="dialogue", source="self", salience=0.4)
+            return reply
+
+    def _remote_reply(self, user_text: str) -> str:
+        # Instant paths first, same as the voice turn.
+        quick = self.smalltalk_reply(user_text)
+        if quick:
+            return quick
+        vol = self.volume_intent(user_text)
+        if vol:
+            action, level = vol
+            res = self.tools.call("volume", action=action, level=level)
+            return res.summary
+        # Music still makes sense remotely: it plays on the home speakers.
+        intent = self.music_intent(user_text)
+        if intent:
+            action, query = intent
+            if self.music is None:
+                return self._t("Spotify no está configurado.",
+                               "Spotify isn't configured.")
+            if action == "liked":
+                ok, msg = self.music.play_liked()
+            elif action == "playlist":
+                ok, msg = self.music.play_playlist(query)
+            else:
+                tool = {"play": "play_music", "pause": "pause_music",
+                        "next": "next_music"}[action]
+                res = self.tools.call(tool, query=query)
+                ok, msg = res.ok, res.summary
+            return (msg + " 🎵") if ok else msg
+        app_reply = self.handle_app_intent(user_text)
+        if app_reply:
+            return app_reply
+        # "What do you see?" works remotely too — she looks through her camera
+        # at home and tells you by text.
+        if self.scene_intent(user_text):
+            res = self.tools.call("describe_scene")
+            return res.summary if res.ok else self._t(
+                "No pude ver bien la escena esta vez, perdona.",
+                "I couldn't get a good look this time, sorry.")
+        if self.vision_intent(user_text):
+            dets = self.perception.detect_now() if self.perception else None
+            if dets is None:
+                return self._t("Ahora mismo no tengo cámara para mirar, lo siento.",
+                               "I don't have a camera to look through right now, sorry.")
+            if not dets:
+                return self._t("Miro con mi cámara... pero no reconozco nada "
+                               "en concreto ahora mismo.",
+                               "I'm looking through my camera... but I don't "
+                               "recognize anything specific right now.")
+            return self._t(f"¡A ver...! Veo {describe_detections(dets, self.lang)}.",
+                           f"Let's see...! I see {describe_detections(dets, self.lang)}.")
+        # Free conversation via the LLM (non-streaming: it's a text reply).
+        mems = self.memory.retrieve(user_text, k=3)
+        s = self.state
+        mtxt = "\n".join(f"- {m['text'][:120]}" for m in mems[:3]) or \
+            self._t("- (aún pocas)", "- (not many yet)")
+        medium = self._t(
+            "- Te está escribiendo por mensaje de texto (Discord), no está en "
+            "casa contigo: responde como en un chat, breve y con cariño.\n",
+            "- They're texting you (Discord), they're not home with you: "
+            "reply like in a chat, brief and warm.\n")
+        if self.lang == "en":
+            energy_word = "energetic" if s.energy > 0.5 else "a bit tired"
+            sys = (self.persona.chat_static +
+                   f"\n\n# Right now\n{medium}"
+                   f"- Mood: {s.mood_descriptor('en')}; {energy_word}. "
+                   f"Bonds: {s.top_affinity('en')}.\n"
+                   f"# Memories that might help\n{mtxt}")
+        else:
+            energy_word = "con energía" if s.energy > 0.5 else "un poco cansada"
+            sys = (self.persona.chat_static +
+                   f"\n\n# Ahora mismo\n{medium}"
+                   f"- Ánimo: {s.mood_descriptor()}; {energy_word}. "
+                   f"Vínculos: {s.top_affinity()}.\n"
+                   f"# Recuerdos que pueden ayudar\n{mtxt}")
+        reply = self.llm.generate(
+            self._t(f'Te escribe: "{user_text}"\nTu respuesta:',
+                   f'They text you: "{user_text}"\nYour response:'),
+            system=sys, temperature=0.7, max_tokens=140).strip()
+        reply = reply.strip('"«»\'` ')
+        return reply or self._t("Perdona, no te seguí.",
+                                "Sorry, I didn't follow that.")
 
     # ------------------------------------------------------------------
     # One full cognitive tick
@@ -1275,6 +1577,12 @@ class Mira:
             tasks.append(asyncio.create_task(self.mic_worker()))
         if self.music and self.music.available:
             tasks.append(asyncio.create_task(self.music_monitor()))
+        bridge = self.apps.get("discord")
+        if bridge is not None and bridge.available:
+            tasks.append(asyncio.create_task(bridge.run()))
+        mbridge = self.apps.get("mobile")
+        if mbridge is not None and mbridge.available:
+            tasks.append(asyncio.create_task(mbridge.run()))
 
         n = 0
         try:
