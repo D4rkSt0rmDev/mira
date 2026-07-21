@@ -1,6 +1,7 @@
 venv/
 __pycache__/
 *.pyc
+config.json
 data/*.sqlite
 data/*.npz
 data/self.json

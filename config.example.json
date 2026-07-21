@@ -1,0 +1,160 @@
+{
+  "agent_name": "Mira",
+  "persona": "companera",
+  "user_name": "Phoebe",
+  "language": "en",
+  "llm": {
+    "core_model": "llama3.2:1b",
+    "background_model": "llama3.2:1b",
+    "embed_model": "nomic-embed-text",
+    "vision_model": "moondream-fixed",
+    "host": "http://127.0.0.1:11434",
+    "keep_alive": "30m",
+    "num_thread": 6,
+    "temperature": 0.7,
+    "top_k": 40,
+    "top_p": 0.9,
+    "num_ctx": 2048
+  },
+  "loop": {
+    "tick_seconds": 10.0,
+    "tick_seconds_max": 60.0,
+    "consolidate_energy_threshold": 0.25,
+    "max_ops_per_plan": 6,
+    "speak_probability": 0.15,
+    "silent_when_alone": true,
+    "initiative_minutes": 25,
+    "initiative_probability": 0.25
+  },
+  "memory": {
+    "db_path": "data/mira.sqlite",
+    "vector_path": "data/vectors.npz",
+    "decay_lambda": 0.03,
+    "w_recency": 0.9,
+    "w_importance": 1.2,
+    "w_relevance": 1.4,
+    "retrieve_k": 6,
+    "prune_below_salience": 0.12
+  },
+  "perception": {
+    "camera_enabled": true,
+    "camera_source": "auto",
+    "camera_rotation": 0,
+    "yolo_model": "yolo11n.pt",
+    "yolo_engine": "models/yolo11n.engine",
+    "yolo_imgsz": 480,
+    "yolo_conf": 0.35,
+    "detect_period_seconds": 4.0,
+    "audio_enabled": true,
+    "conversational": true,
+    "wake_mode": "asr",
+    "wake_phrases": [
+      "hey mira",
+      "oye mira",
+      "ey mira",
+      "hola mira"
+    ],
+    "wake_fuzzy_threshold": 0.62,
+    "voice_onset_level": 350,
+    "wakeword_model": "assets/wakeword.onnx",
+    "wakeword_threshold": 0.5,
+    "asr_model": "small",
+    "asr_beam": 2,
+    "wake_asr_model": "tiny",
+    "input_device": "pulse",
+    "input_source": "default",
+    "input_sample_rate": null,
+    "wake_debug": false
+  },
+  "voice": {
+    "tts_enabled": true,
+    "piper_bin": "piper/piper",
+    "voice_model": "voices/es/es-hikari.onnx",
+    "voice_fallback": "voices/bmo-custom.onnx",
+    "piper_rate": 22050,
+    "tts_volume": 78,
+    "output_sink": "default",
+    "avatar_mouth_delay_ms": 120,
+    "tts_engine_en": "kokoro",
+    "kokoro_model": "models/kokoro/kokoro-v1.0.fp16.onnx",
+    "kokoro_voices": "models/kokoro/voices-v1.0.bin",
+    "kokoro_speed": 1.0,
+    "voice_model_en": "af_bella",
+    "kokoro_provider": "cpu"
+  },
+  "ui": {
+    "faces_enabled": false,
+    "faces_dir": "assets/faces"
+  },
+  "tools": {
+    "web_search_enabled": true,
+    "web_rate_limit_seconds": 8.0,
+    "run_python_enabled": true,
+    "run_python_timeout": 5,
+    "gpio_enabled": false
+  },
+  "music": {
+    "enabled": true,
+    "preferred_device": "Mira",
+    "duck_by_percent": 20,
+    "duck_restore_steps": 3,
+    "duck_restore_step_seconds": 0.4,
+    "comment_probability": 0.4,
+    "comment_cooldown_minutes": 8,
+    "spotify": {
+      "client_id": "",
+      "client_secret": "",
+      "redirect_uri": "http://127.0.0.1:8080/callback"
+    }
+  },
+  "integrations": {
+    "google": {
+      "enabled": false,
+      "client_id": "",
+      "client_secret": "",
+      "calendar_id": "primary",
+      "gmail_enabled": true
+    },
+    "notion": {
+      "enabled": false,
+      "token": "",
+      "page_id": ""
+    },
+    "discord": {
+      "enabled": false,
+      "token": "",
+      "owner_id": "",
+      "allowed_users": [],
+      "channel_ids": []
+    },
+    "mobile": {
+      "enabled": false,
+      "token": "",
+      "port": 8891
+    }
+  },
+  "safety": {
+    "allowlist_tools": [
+      "web_search",
+      "capture_frame",
+      "detect_objects",
+      "query_memory",
+      "store_memory",
+      "speak",
+      "reflect",
+      "run_python",
+      "wait",
+      "play_music",
+      "pause_music",
+      "next_music",
+      "volume",
+      "describe_scene",
+      "calendar_events",
+      "calendar_add",
+      "check_email",
+      "notion_note",
+      "notion_search",
+      "discord_send"
+    ]
+  }
+}
